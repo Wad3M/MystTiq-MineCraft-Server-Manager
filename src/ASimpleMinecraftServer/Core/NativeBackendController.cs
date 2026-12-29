@@ -52,6 +52,15 @@ public sealed class NativeBackendController : IDisposable
     }
     public bool IsServerRunning(ServerProfile profile) => GetInstance(profile).IsRunning;
     public bool GetInstanceCanSendCommands(ServerProfile profile) => GetInstance(profile).CanSendCommands;
+    public ServerInstance InstanceFor(ServerProfile profile) => GetInstance(profile);
+
+    /// <summary>Samples every running server's stats (rate-limited per server).</summary>
+    public void PollStats(bool measureTps)
+    {
+        List<ServerInstance> running;
+        lock (_instances) running = _instances.Values.Where(i => i.IsRunning).ToList();
+        foreach (var instance in running) instance.PollStats(measureTps);
+    }
     public bool IsRestartPending(ServerProfile profile) => GetInstance(profile).PendingRestart is not null;
     public string DataDirectory { get; }
     public string BackupRoot => Backups.BackupRoot;

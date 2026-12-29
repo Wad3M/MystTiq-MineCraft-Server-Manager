@@ -2,7 +2,8 @@
 
 | Version | Notes |
 |---|---|
-| **0.19.0** (current) | [Crashes and logs explained](RELEASE_NOTES_v0.19.0.md) |
+| **0.20.0** (current) | [Live server stats: TPS, MSPT and charts](RELEASE_NOTES_v0.20.0.md) |
+| 0.19.0 | [Crashes and logs explained](RELEASE_NOTES_v0.19.0.md) |
 | 0.18.0 | [Player inventories](RELEASE_NOTES_v0.18.0.md) |
 | 0.17.0 | [Check Mods: find what stops a modded server starting](RELEASE_NOTES_v0.17.0.md) |
 | 0.16.0 | [Hybrid servers: Mohist, Arclight and others](RELEASE_NOTES_v0.16.0.md) |

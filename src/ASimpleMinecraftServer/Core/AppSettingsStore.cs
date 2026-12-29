@@ -9,6 +9,9 @@ public sealed class AppSettings
     /// <summary>Closing the window hides MystTiq in the system tray; servers keep running.</summary>
     public bool CloseToTray { get; set; } = true;
 
+    /// <summary>Ask running servers for their TPS once a minute while the window is open.</summary>
+    public bool MeasureTps { get; set; } = true;
+
     /// <summary>Whether the "MystTiq is still running in the tray" tip has been shown once.</summary>
     public bool TrayTipShown { get; set; }
 }

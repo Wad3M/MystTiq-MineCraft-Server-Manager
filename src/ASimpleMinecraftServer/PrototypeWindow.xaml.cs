@@ -295,6 +295,9 @@ public partial class PrototypeWindow : Window
         var closeToTray = new CheckBox { Content = "Keep MystTiq running in the system tray when I close the window", IsChecked = _appSettings.CloseToTray, Margin = new Thickness(0, 8, 0, 0) };
         closeToTray.Click += (_, _) => { _appSettings.CloseToTray = closeToTray.IsChecked == true; SaveAppSettings(); };
         stack.Children.Add(closeToTray);
+        var measureTps = new CheckBox { Content = "Measure TPS of running servers (sends the server's tps command once a minute while this window is open)", IsChecked = _appSettings.MeasureTps, Margin = new Thickness(0, 8, 0, 0) };
+        measureTps.Click += (_, _) => { _appSettings.MeasureTps = measureTps.IsChecked == true; SaveAppSettings(); };
+        stack.Children.Add(measureTps);
         stack.Children.Add(Muted("Servers keep running while the window is hidden. Double-click the tray icon to open MystTiq, or right-click it and choose Exit to quit (running servers are stopped safely first)."));
 
         bool signInEnabled;
@@ -477,8 +480,9 @@ public partial class PrototypeWindow : Window
         var metrics = new UniformGrid { Columns = 6, Margin = new Thickness(0, 0, 0, 8) };
         var maxPlayers = ReadServerPropertyInt("max-players", 20);
         metrics.Children.Add(Metric("players", "PLAYERS ONLINE", $"{_backend.OnlinePlayers.Count} / {maxPlayers}", _backend.IsRunning ? "Live" : "Stopped", maxPlayers <= 0 ? 0 : _backend.OnlinePlayers.Count * 100d / maxPlayers));
-        metrics.Children.Add(Metric("tps", "TPS", "—", "Use Spark/Paper metrics", 0));
-        metrics.Children.Add(Metric("mspt", "MSPT", "—", "Use Spark/Paper metrics", 0));
+        var (tpsText, tpsNote, tpsValue, msptText, msptNote, msptValue) = TpsTiles(_backend.SelectedServer);
+        metrics.Children.Add(Metric("tps", "TPS", tpsText, tpsNote, tpsValue));
+        metrics.Children.Add(Metric("mspt", "MSPT", msptText, msptNote, msptValue));
         metrics.Children.Add(Metric("cpu", "CPU USAGE", _backend.IsRunning ? $"{_lastCpuPercent:N1}%" : "—", "Managed Java process", Math.Clamp(_lastCpuPercent, 0, 100)));
         var memoryMb = GetMemoryMb();
         var allocatedMb = (_backend.SelectedServer?.MemoryGb ?? 0) * 1024d;
@@ -1514,18 +1518,137 @@ public partial class PrototypeWindow : Window
         return root;
     }
 
+    /// <summary>TPS and MSPT tiles for a server: the latest reading, or why there isn't one.</summary>
+    private (string TpsText, string TpsNote, double TpsValue, string MsptText, string MsptNote, double MsptValue) TpsTiles(ServerProfile? profile)
+    {
+        if (_backend is null || profile is null || !_backend.IsServerRunning(profile)) return ("—", "Stopped", 0, "—", "Stopped", 0);
+        var instance = _backend.InstanceFor(profile);
+        if (instance.LastTps is { } reading && instance.LastTpsAt is { } at && DateTimeOffset.Now - at < ServerInstance.TpsInterval * 2)
+        {
+            var tps = reading.Tps ?? 0;
+            var age = DateTimeOffset.Now - at;
+            var note = tps >= 19.5 ? "Running smoothly" : tps >= 15 ? "Some lag" : "Heavy lag";
+            return ($"{tps:0.0}", $"{note} · {(age.TotalSeconds < 60 ? $"{age.TotalSeconds:0}s ago" : $"{age.TotalMinutes:0}m ago")}", tps * 5,
+                reading.Mspt is { } mspt ? $"{mspt:0.0} ms" : "—", reading.Mspt is { } m ? (m <= 50 ? "Under 50 ms keeps up" : "Over 50 ms: falling behind") : "Not reported by this server", reading.Mspt is { } v ? Math.Min(100, v * 2) : 0);
+        }
+        var why = TpsParser.CommandFor(profile.Type, profile.Version) is null || instance.TpsUnsupported ? "Not available for this server type"
+            : !_appSettings.MeasureTps ? "Turned off in Settings → App"
+            : !instance.IsReady ? "Waiting for start-up" : "Measuring…";
+        return ("—", why, 0, "—", why, 0);
+    }
+
+    /// <summary>
+    /// Live stats: TPS, MSPT, CPU, memory and players for the selected server with 30-minute
+    /// charts, and a table of every running server.
+    /// </summary>
     private UIElement BuildPerformancePage()
     {
         if (_backend is null) return MessagePage("Performance", "Backend is not initialized.");
-        var root = new StackPanel(); var metrics = new UniformGrid { Columns = 4 };
-        var memory = GetMemoryMb();
-        metrics.Children.Add(Metric("cpu", "CPU", _backend.IsRunning ? $"{_lastCpuPercent:N1}%" : "—", "Managed process", _lastCpuPercent));
-        metrics.Children.Add(Metric("memory", "WORKING SET", _backend.IsRunning ? $"{memory:N0} MB" : "—", "Java memory in RAM", 0));
-        metrics.Children.Add(Metric("clock", "UPTIME", _backend.IsRunning ? FormatDuration(_backend.Uptime) : "—", _backend.IsRecoveredProcess ? "Recovered" : "Managed", _backend.IsRunning ? 100 : 0));
-        metrics.Children.Add(Metric("plugins_nav", "PLUGINS", _backend.SelectedServer is null ? "—" : Safe(() => _backend.Plugins.ListAll(_backend.SelectedServer).Count, 0).ToString(), _backend.SelectedServer?.Type ?? "", 0));
+        if (!TrySelected(out var profile, out var unavailable)) return unavailable;
+        var root = new StackPanel();
+        var running = _backend.IsServerRunning(profile);
+        var instance = _backend.InstanceFor(profile);
+        var history = instance.Stats.Snapshot();
+        var last = history.Count > 0 ? history[^1] : null;
+
+        var metrics = new UniformGrid { Columns = 6 };
+        var (tpsText, tpsNote, tpsValue, msptText, msptNote, msptValue) = TpsTiles(profile);
+        metrics.Children.Add(Metric("tps", "TPS", tpsText, tpsNote, tpsValue));
+        metrics.Children.Add(Metric("mspt", "MSPT", msptText, msptNote, msptValue));
+        var cpu = running && last is not null ? last.CpuPercent : 0;
+        metrics.Children.Add(Metric("cpu", "CPU", running && last is not null ? $"{cpu:N1}%" : "—", $"Of all {Environment.ProcessorCount} CPU threads", cpu));
+        var memory = running && last is not null ? last.MemoryMb : 0;
+        var allocatedMb = profile.MemoryGb * 1024d;
+        metrics.Children.Add(Metric("memory", "MEMORY", running && last is not null ? $"{memory / 1024:N1} GB" : "—", allocatedMb > 0 ? $"Max heap {profile.MemoryGb} GB (Java uses a bit more)" : "", allocatedMb > 0 ? Math.Min(100, memory * 100 / allocatedMb) : 0));
+        var maxPlayers = ReadServerPropertyInt("max-players", 20);
+        var players = _backend.OnlinePlayers.Count;
+        metrics.Children.Add(Metric("players", "PLAYERS", running ? $"{players} / {maxPlayers}" : "—", running ? "Online now" : "Stopped", maxPlayers > 0 ? players * 100d / maxPlayers : 0));
+        metrics.Children.Add(Metric("clock", "UPTIME", running ? FormatDuration(_backend.Uptime) : "—", _backend.IsRecoveredProcess ? "Recovered process" : running ? "Managed by MystTiq" : "", running ? 100 : 0));
         root.Children.Add(metrics);
-        var info = Card(); info.Padding = new Thickness(14); info.Margin = new Thickness(0, 8, 0, 0); info.Child = new TextBlock { Text = "MystTiq reports process CPU, working set, uptime, and local configuration. Authoritative TPS/MSPT requires server-side telemetry such as Spark or Paper timings; MystTiq does not invent those values.", TextWrapping = TextWrapping.Wrap }; root.Children.Add(info);
+
+        // Charts
+        var charts = new UniformGrid { Columns = 2, Margin = new Thickness(0, 8, 0, 0) };
+        charts.Children.Add(StatChart("TPS (20 is perfect)", history.Select(s => s.Tps).ToList(), 20, v => $"{v:0.0}"));
+        charts.Children.Add(StatChart("MSPT (under 50 ms keeps up)", history.Select(s => s.Mspt).ToList(), Math.Max(60, history.Max(s => s.Mspt) ?? 0), v => $"{v:0} ms"));
+        charts.Children.Add(StatChart("CPU", history.Select(s => (double?)s.CpuPercent).ToList(), 100, v => $"{v:0}%"));
+        charts.Children.Add(StatChart("Memory", history.Select(s => (double?)(s.MemoryMb / 1024)).ToList(), Math.Max(1, Math.Max(profile.MemoryGb * 1.25, history.Count > 0 ? history.Max(s => s.MemoryMb) / 1024 : 0)), v => $"{v:0.0} GB"));
+        charts.Children.Add(StatChart("Players", history.Select(s => (double?)s.Players).ToList(), Math.Max(4, history.Count > 0 ? history.Max(s => s.Players) + 1 : 4), v => $"{v:0}"));
+        root.Children.Add(charts);
+        if (history.Count < 2)
+            root.Children.Add(Muted(running ? "Charts fill in over the next few minutes (a reading every 15 seconds, the last 30 minutes kept)." : "Start the server to see live stats."));
+
+        // Every running server
+        var all = _backend.Servers.Where(_backend.IsServerRunning).ToList();
+        if (all.Count > 1)
+        {
+            var card = Card(); card.Padding = new Thickness(12); card.Margin = new Thickness(0, 8, 0, 0);
+            var stack = new StackPanel(); card.Child = stack;
+            stack.Children.Add(TitleRow("server", "All Running Servers"));
+            var table = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+            string[] headers = ["Server", "TPS", "MSPT", "CPU", "Memory", "Players", "Uptime"];
+            for (var c = 0; c < headers.Length; c++) table.ColumnDefinitions.Add(new ColumnDefinition { Width = c == 0 ? new GridLength(2, GridUnitType.Star) : new GridLength(1, GridUnitType.Star) });
+            void Cell(string text, int row, int column, bool bold = false)
+            {
+                var cell = new TextBlock { Text = text, Margin = new Thickness(0, 2, 8, 2), FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis };
+                Grid.SetRow(cell, row); Grid.SetColumn(cell, column); table.Children.Add(cell);
+            }
+            table.RowDefinitions.Add(new RowDefinition());
+            for (var c = 0; c < headers.Length; c++) Cell(headers[c], 0, c, bold: true);
+            for (var i = 0; i < all.Count; i++)
+            {
+                var server = all[i];
+                var serverInstance = _backend.InstanceFor(server);
+                var sample = serverInstance.Stats.Snapshot() is { Count: > 0 } samples ? samples[^1] : null;
+                var tps = serverInstance.LastTps;
+                table.RowDefinitions.Add(new RowDefinition());
+                Cell(server.Name, i + 1, 0);
+                Cell(tps?.Tps is { } t ? $"{t:0.0}" : "—", i + 1, 1);
+                Cell(tps?.Mspt is { } m ? $"{m:0.0} ms" : "—", i + 1, 2);
+                Cell(sample is not null ? $"{sample.CpuPercent:0}%" : "—", i + 1, 3);
+                Cell(sample is not null ? $"{sample.MemoryMb / 1024:0.0} GB" : "—", i + 1, 4);
+                Cell($"{serverInstance.OnlinePlayers.Count}", i + 1, 5);
+                Cell(FormatDuration(serverInstance.Uptime), i + 1, 6);
+            }
+            stack.Children.Add(table);
+            root.Children.Add(card);
+        }
+
+        var info = Card(); info.Padding = new Thickness(14); info.Margin = new Thickness(0, 8, 0, 0);
+        info.Child = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = TpsParser.CommandFor(profile.Type, profile.Version) is { } command
+            ? $"TPS comes from the server's own \"{command}\" command, sent once a minute while MystTiq's window is open (its reply is kept out of the console). Turn it off in Settings → App. For a full breakdown of what's causing lag, install the Spark mod or plugin."
+            : $"{profile.Type} {profile.Version} has no built-in TPS command, so only CPU, memory and players are shown. The Spark mod or plugin can measure TPS." };
+        root.Children.Add(info);
         return root;
+    }
+
+    /// <summary>A small line chart of the last 30 minutes. Gaps (no reading) break the line.</summary>
+    private Border StatChart(string title, IReadOnlyList<double?> values, double max, Func<double, string> format)
+    {
+        var card = Card(); card.Padding = new Thickness(10); card.Margin = new Thickness(0, 0, 8, 8);
+        var stack = new StackPanel(); card.Child = stack;
+        var latest = values.LastOrDefault(v => v is not null);
+        var header = new DockPanel();
+        var now = new TextBlock { Text = latest is { } l ? format(l) : "—", FontWeight = FontWeights.SemiBold };
+        DockPanel.SetDock(now, Dock.Right); header.Children.Add(now);
+        header.Children.Add(new TextBlock { Text = title, Foreground = (Brush)FindResource("MutedTextBrush") });
+        stack.Children.Add(header);
+
+        const double width = 600, height = 70;
+        var canvas = new Canvas { Width = width, Height = height, Background = Brushes.Transparent };
+        canvas.Children.Add(new System.Windows.Shapes.Line { X1 = 0, X2 = width, Y1 = height, Y2 = height, Stroke = (Brush)FindResource("MutedTextBrush"), StrokeThickness = 0.5, Opacity = 0.5 });
+        var brush = (Brush)FindResource("AccentBrightBrush");
+        var step = width / Math.Max(1, StatsHistory.Capacity - 1);
+        var offset = StatsHistory.Capacity - values.Count; // newest on the right
+        System.Windows.Shapes.Polyline? line = null;
+        for (var i = 0; i < values.Count; i++)
+        {
+            if (values[i] is not { } value) { line = null; continue; }
+            if (line is null) { line = new System.Windows.Shapes.Polyline { Stroke = brush, StrokeThickness = 1.6, StrokeLineJoin = PenLineJoin.Round }; canvas.Children.Add(line); }
+            line.Points.Add(new Point((offset + i) * step, height - Math.Clamp(value / Math.Max(max, 0.0001), 0, 1) * (height - 2) - 1));
+        }
+        stack.Children.Add(new Viewbox { Stretch = Stretch.Fill, Height = height, Child = canvas, Margin = new Thickness(0, 6, 0, 0) });
+        stack.Children.Add(new TextBlock { Text = "last 30 minutes", FontSize = 10, Foreground = (Brush)FindResource("MutedTextBrush"), HorizontalAlignment = HorizontalAlignment.Right });
+        return card;
     }
 
     private UIElement BuildHealthPage()
@@ -1946,6 +2069,8 @@ public partial class PrototypeWindow : Window
     private async void StatusTimer_Tick(object? sender, EventArgs e)
     {
         UpdateCpuSample();
+        // TPS is only asked for while the window is open, so a server in the tray isn't sent commands.
+        try { _backend?.PollStats(_appSettings.MeasureTps && IsVisible); } catch (Exception ex) { App.WriteStartupLog("Stats sampling failed", ex); }
         RefreshShellStatus();
         // Rebuilding the page replaces its buttons; skip a tick while a click is in progress
         // so the press and release land on the same button.

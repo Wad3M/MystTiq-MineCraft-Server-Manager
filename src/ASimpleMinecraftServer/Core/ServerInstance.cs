@@ -36,6 +36,59 @@ public sealed class ServerInstance : IDisposable
         PendingRestart = null;
     }
 
+    // ---- Live stats ----
+    public StatsHistory Stats { get; } = new();
+    /// <summary>The latest TPS/MSPT reading and when it arrived.</summary>
+    public (double? Tps, double? Mspt)? LastTps { get; private set; }
+    public DateTimeOffset? LastTpsAt { get; private set; }
+    /// <summary>The server finished starting ("Done (…)! For help…").</summary>
+    public bool IsReady { get; private set; }
+    /// <summary>The server didn't recognise the TPS command, so MystTiq stops asking.</summary>
+    public bool TpsUnsupported { get; private set; }
+    private DateTimeOffset _statsQuietUntil;
+    private DateTimeOffset _lastSampleAt;
+    private DateTimeOffset _lastTpsAskAt;
+    private TimeSpan _lastCpu;
+    private DateTimeOffset? _lastCpuAt;
+    public static readonly TimeSpan SampleInterval = TimeSpan.FromSeconds(15);
+    public static readonly TimeSpan TpsInterval = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Records CPU, memory, players and the latest TPS every 15 seconds; when
+    /// <paramref name="measureTps"/>, also asks the server for its TPS once a minute.
+    /// </summary>
+    public void PollStats(bool measureTps)
+    {
+        if (!IsRunning) return;
+        var now = DateTimeOffset.Now;
+        if (now - _lastSampleAt < SampleInterval) return;
+        _lastSampleAt = now;
+        double cpuPercent = 0, memoryMb = 0;
+        if (Launcher.TryGetPerformanceSnapshot(out var cpu, out var bytes))
+        {
+            if (_lastCpuAt is { } previous && (now - previous).TotalMilliseconds is var wall and > 0)
+                cpuPercent = Math.Clamp((cpu - _lastCpu).TotalMilliseconds / (wall * Environment.ProcessorCount) * 100d, 0, 100);
+            _lastCpu = cpu; _lastCpuAt = now; memoryMb = bytes / 1024d / 1024d;
+        }
+        var fresh = LastTpsAt is { } at && now - at < TpsInterval + SampleInterval ? LastTps : null;
+        Stats.Add(new StatsSample(now, fresh?.Tps, fresh?.Mspt, cpuPercent, memoryMb, OnlinePlayers.Count));
+
+        if (measureTps && IsReady && !TpsUnsupported && CanSendCommands && now - _lastTpsAskAt >= TpsInterval
+            && TpsParser.CommandFor(Profile.Type, Profile.Version) is { } command)
+        {
+            _lastTpsAskAt = now;
+            _statsQuietUntil = now.AddSeconds(5);
+            try { Launcher.SendCommand(command); } catch (InvalidOperationException) { }
+        }
+    }
+
+    private void ResetStats()
+    {
+        IsReady = false; TpsUnsupported = false; LastTps = null; LastTpsAt = null;
+        _lastCpuAt = null; _lastSampleAt = default; _lastTpsAskAt = default;
+        Stats.Clear();
+    }
+
     /// <summary>Latest Chunky pre-generation progress seen in the console, if any.</summary>
     public PregenStatus? Pregen { get; set; }
 
@@ -87,6 +140,19 @@ public sealed class ServerInstance : IDisposable
 
     private void Launcher_OutputReceived(object? sender, string line)
     {
+        if (!IsReady && line.Contains("Done (", StringComparison.Ordinal) && line.Contains("help", StringComparison.OrdinalIgnoreCase)) IsReady = true;
+        if (TpsParser.Parse(line) is { } reading) { LastTps = reading; LastTpsAt = DateTimeOffset.Now; }
+        if (DateTimeOffset.Now < _statsQuietUntil)
+        {
+            // Replies to MystTiq's own TPS command stay out of the console.
+            if (TpsParser.IsResponseLine(line)) return;
+            if (TpsParser.IsUnknownCommand(line))
+            {
+                TpsUnsupported = true;
+                AddConsole("[Manager] This server doesn't report TPS, so MystTiq won't ask again until it restarts.");
+                return;
+            }
+        }
         AddConsole(line);
         ParsePlayerLine(line);
         if (line.Contains("[Chunky]", StringComparison.Ordinal) && ChunkyProgress.Parse(line, DateTimeOffset.Now) is { } pregen) Pregen = pregen;
@@ -95,6 +161,7 @@ public sealed class ServerInstance : IDisposable
     private void Launcher_Exited(object? sender, ServerProcessExitedEventArgs e)
     {
         StartedAt = null;
+        ResetStats();
         lock (_onlinePlayers) _onlinePlayers.Clear();
         PlayersChanged?.Invoke(this, EventArgs.Empty);
         Exited?.Invoke(this, e);
