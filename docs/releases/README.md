@@ -2,7 +2,8 @@
 
 | Version | Notes |
 |---|---|
-| **0.16.0** (current) | [Hybrid servers: Mohist, Arclight and others](RELEASE_NOTES_v0.16.0.md) |
+| **0.17.0** (current) | [Check Mods: find what stops a modded server starting](RELEASE_NOTES_v0.17.0.md) |
+| 0.16.0 | [Hybrid servers: Mohist, Arclight and others](RELEASE_NOTES_v0.16.0.md) |
 | 0.15.0 | [System tray and start with Windows](RELEASE_NOTES_v0.15.0.md) |
 | 0.14.0 | [Pre-generate the world](RELEASE_NOTES_v0.14.0.md) |
 | 0.13.0 | [Update server software](RELEASE_NOTES_v0.13.0.md) |

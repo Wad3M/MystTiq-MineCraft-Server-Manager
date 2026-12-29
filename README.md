@@ -4,7 +4,7 @@ A simple Windows app for creating and running Minecraft servers.
 
 Pick a server type and version, give it a name, and the app downloads it, sets it up, and gives you a start button and a console. The main goal is to **run several different servers side by side**, for example a Paper survival server, a Fabric modded server, and a Vanilla test world, each on its own port, from one window.
 
-> **Status:** v0.16.0, an early release. Multi-server support is new, so please report anything odd.
+> **Status:** v0.17.0, an early release. Multi-server support is new, so please report anything odd.
 
 ## Features
 
@@ -18,7 +18,7 @@ Pick a server type and version, give it a name, and the app downloads it, sets i
 - **How to connect.** The dashboard shows the address to join from this PC, your home network, the internet, and private networks like Tailscale, ZeroTier, Hamachi or Radmin VPN, with Copy buttons and playit.gg guidance if you can't port forward.
 - **Start, stop, restart, and a live console.** Graceful stop, with a warning before any force kill.
 - **Backups.** Manual or scheduled, with a retention limit and automatic safety backups before updates.
-- **Add-ons: plugins and mods.** Paper, Purpur, and Folia servers get plugins; Fabric, Forge, and NeoForge servers get mods. Hybrid servers (Mohist, Arclight, Youer, Ketting, Magma) get both, with a Mods / Plugins switch. Search Modrinth in the app (only compatible, server-side results), install with one click (SHA-512 verified), or add a JAR from a file.
+- **Add-ons: plugins and mods.** Paper, Purpur, and Folia servers get plugins; Fabric, Forge, and NeoForge servers get mods. Hybrid servers (Mohist, Arclight, Youer, Ketting, Magma) get both, with a Mods / Plugins switch. **Check Mods** finds missing, duplicate, wrong-version and client-only mods before you start. Search Modrinth in the app (only compatible, server-side results), install with one click (SHA-512 verified), or add a JAR from a file.
 - **Bedrock crossplay.** One click installs Geyser and Floodgate so phone, console and Windows Bedrock players can join, each server with its own Bedrock port.
 - **Modpacks.** Create a server from a Modrinth `.mrpack` file: the right Minecraft and loader versions (Fabric, Forge, or NeoForge), every server-side mod (hash checked), and the pack's config.
 - **Datapacks.** Install, enable, disable, or remove them.
@@ -113,4 +113,4 @@ Windows releases are being set up for free code signing through [SignPath Founda
 
 ## Release notes
 
-The latest is [v0.16.0](docs/releases/RELEASE_NOTES_v0.16.0.md). See [`docs/releases/`](docs/releases/) for all versions.
+The latest is [v0.17.0](docs/releases/RELEASE_NOTES_v0.17.0.md). See [`docs/releases/`](docs/releases/) for all versions.

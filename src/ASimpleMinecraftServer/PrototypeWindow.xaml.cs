@@ -1190,6 +1190,7 @@ public partial class PrototypeWindow : Window
         installed.Children.Add(buttons);
         installed.Children.Add(Muted($"Changes take effect the next time the server starts."));
         root.Children.Add(installedCard);
+        if (kind == AddonKind.Mod) root.Children.Add(BuildModCheckCard(profile));
 
         // Modrinth search
         var browseCard = Card(); browseCard.Padding = new Thickness(12);
@@ -1247,6 +1248,59 @@ public partial class PrototypeWindow : Window
         browse.Children.Add(install);
         root.Children.Add(browseCard);
         return root;
+    }
+
+    /// <summary>
+    /// Mod check: reads every mod JAR the way the loader will and lists what will stop the server
+    /// starting (missing or duplicate mods, wrong Minecraft version or loader, client-only mods).
+    /// </summary>
+    private UIElement BuildModCheckCard(ServerProfile profile)
+    {
+        var card = Card(); card.Padding = new Thickness(12); card.Margin = new Thickness(0, 0, 0, 8);
+        var stack = new StackPanel(); card.Child = stack;
+        stack.Children.Add(TitleRow("health", "Check Mods"));
+        stack.Children.Add(Muted("Finds missing required mods, the same mod installed twice, mods for another Minecraft version or loader, and client-only mods, before you start the server. Large packs take a few seconds."));
+        var status = Muted(string.Empty); status.Margin = new Thickness(0, 6, 0, 0);
+        var issues = new DataGrid { AutoGenerateColumns = false, IsReadOnly = true, SelectionMode = DataGridSelectionMode.Single, CanUserAddRows = false, MaxHeight = 320, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
+        issues.Columns.Add(new DataGridTextColumn { Header = "", Binding = new System.Windows.Data.Binding(nameof(ModIssue.SeverityText)), Width = DataGridLength.Auto });
+        issues.Columns.Add(new DataGridTextColumn { Header = "Mod", Binding = new System.Windows.Data.Binding(nameof(ModIssue.Mod)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+        issues.Columns.Add(new DataGridTextColumn { Header = "Problem", Binding = new System.Windows.Data.Binding(nameof(ModIssue.Problem)), Width = new DataGridLength(2, DataGridLengthUnitType.Star), ElementStyle = WrapStyle() });
+        issues.Columns.Add(new DataGridTextColumn { Header = "What to do", Binding = new System.Windows.Data.Binding(nameof(ModIssue.Fix)), Width = new DataGridLength(1.5, DataGridLengthUnitType.Star), ElementStyle = WrapStyle() });
+        Button? run = null;
+        run = ActionButton("Check Mods", async (_, _) =>
+        {
+            run!.IsEnabled = false; status.Text = "Reading mods…";
+            try
+            {
+                var folder = _backend!.Plugins.GetPluginFolder(profile, AddonKind.Mod);
+                var (mods, found) = await Task.Run(() =>
+                {
+                    var list = ModInspector.ReadFolder(folder);
+                    return (list, ModInspector.Check(list, profile.Type, profile.Version));
+                });
+                issues.ItemsSource = found;
+                issues.Visibility = found.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                var errors = found.Count(i => i.Severity == ModIssueSeverity.Error);
+                var enabledCount = mods.Count(m => m.Enabled);
+                status.Text = found.Count == 0
+                    ? $"Checked {enabledCount} enabled mods: no problems found."
+                    : $"Checked {enabledCount} enabled mods: {errors} problem(s) that will stop the server starting, {found.Count - errors} warning(s).";
+            }
+            catch (Exception ex) { status.Text = $"Couldn't check the mods: {ex.Message}"; }
+            finally { run!.IsEnabled = true; }
+        }, "GreenActionButton");
+        run.Margin = new Thickness(0, 8, 6, 0);
+        stack.Children.Add(run);
+        stack.Children.Add(status);
+        stack.Children.Add(issues);
+        return card;
+    }
+
+    private static Style WrapStyle()
+    {
+        var style = new Style(typeof(TextBlock));
+        style.Setters.Add(new Setter(TextBlock.TextWrappingProperty, TextWrapping.Wrap));
+        return style;
     }
 
     /// <summary>
