@@ -899,10 +899,30 @@ public sealed class NativeBackendController : IDisposable
         instance.AddConsole($"[Manager] Server {text}{(e.ExitCode is int code ? $" (exit code {code})" : string.Empty)}.");
         if (CrashRestartPolicy.IsCrash(e))
         {
+            ExplainCrash(instance);
             if (profile.CrashRecoveryEnabled) ScheduleCrashRestart(instance);
             ServerCrashed?.Invoke(this, profile);
         }
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Writes the most likely cause of a crash to the console: from a crash report written in the
+    /// last few minutes, otherwise from the console's last lines.
+    /// </summary>
+    private static void ExplainCrash(ServerInstance instance)
+    {
+        try
+        {
+            var profile = instance.Profile;
+            var report = CrashAnalyzer.ListCrashReports(profile.Folder).FirstOrDefault();
+            var text = report is not null && DateTime.Now - report.Time < TimeSpan.FromMinutes(3)
+                ? CrashAnalyzer.ReadAllShared(report.Path)
+                : string.Join('\n', instance.ConsoleSnapshot().TakeLast(600));
+            if (CrashAnalyzer.OneLine(CrashAnalyzer.Analyze(text, profile.MemoryGb)) is { } cause)
+                instance.AddConsole($"[Manager] Likely cause: {cause} (Health → Crashes & Logs has the details.)");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>
@@ -915,7 +935,7 @@ public sealed class NativeBackendController : IDisposable
         var window = TimeSpan.FromMinutes(Math.Max(1, profile.CrashRestartWindowMinutes));
         if (!instance.CrashRestarts.TryRegisterRestart(DateTimeOffset.Now, profile.CrashRestartLimit, window, out var attempt))
         {
-            instance.AddConsole($"[Manager] {profile.Name} crashed {attempt} time(s) within {window.TotalMinutes:0} minutes. Not restarting again; check the Health → Logs tab, then start it yourself.");
+            instance.AddConsole($"[Manager] {profile.Name} crashed {attempt} time(s) within {window.TotalMinutes:0} minutes. Not restarting again; check the Health → Crashes & Logs tab, then start it yourself.");
             profile.RuntimeState = "Failed";
             return;
         }

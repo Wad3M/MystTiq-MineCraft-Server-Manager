@@ -4,7 +4,7 @@ A simple Windows app for creating and running Minecraft servers.
 
 Pick a server type and version, give it a name, and the app downloads it, sets it up, and gives you a start button and a console. The main goal is to **run several different servers side by side**, for example a Paper survival server, a Fabric modded server, and a Vanilla test world, each on its own port, from one window.
 
-> **Status:** v0.18.0, an early release. Multi-server support is new, so please report anything odd.
+> **Status:** v0.19.0, an early release. Multi-server support is new, so please report anything odd.
 
 ## Features
 
@@ -25,6 +25,7 @@ Pick a server type and version, give it a name, and the app downloads it, sets i
 - **Worlds and players.** Import, rename, and archive worlds. Kick or ban players, and manage the whitelist and operators (running or stopped).
 - **Player inventories.** See every player's inventory, armour and ender chest (modded items and shulker box contents included), and find who has an item.
 - **Crash auto-restart.** A crashed server restarts itself, with a limit so a broken server can't loop forever.
+- **Crashes explained.** Crash reports and logs are read for you: the likely cause, the mod or plugin involved, and what to do. After a crash the console says what happened.
 - **Diagnostics.** Health, log, startup, and performance checks. They only read files and never change a server unless you tell them to.
 - **Minecraft-style icons.** The UI uses the MystCraft icon pack.
 
@@ -114,4 +115,4 @@ Windows releases are being set up for free code signing through [SignPath Founda
 
 ## Release notes
 
-The latest is [v0.18.0](docs/releases/RELEASE_NOTES_v0.18.0.md). See [`docs/releases/`](docs/releases/) for all versions.
+The latest is [v0.19.0](docs/releases/RELEASE_NOTES_v0.19.0.md). See [`docs/releases/`](docs/releases/) for all versions.

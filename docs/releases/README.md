@@ -2,7 +2,8 @@
 
 | Version | Notes |
 |---|---|
-| **0.18.0** (current) | [Player inventories](RELEASE_NOTES_v0.18.0.md) |
+| **0.19.0** (current) | [Crashes and logs explained](RELEASE_NOTES_v0.19.0.md) |
+| 0.18.0 | [Player inventories](RELEASE_NOTES_v0.18.0.md) |
 | 0.17.0 | [Check Mods: find what stops a modded server starting](RELEASE_NOTES_v0.17.0.md) |
 | 0.16.0 | [Hybrid servers: Mohist, Arclight and others](RELEASE_NOTES_v0.16.0.md) |
 | 0.15.0 | [System tray and start with Windows](RELEASE_NOTES_v0.15.0.md) |

@@ -32,7 +32,7 @@ public partial class PrototypeWindow : Window
     private static readonly Dictionary<string, (string Page, string Tab)> PageAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["Plugin Packs"] = ("Add-ons", "Plugin Packs"), ["Bedrock Crossplay"] = ("Add-ons", "Bedrock Crossplay"), ["Datapacks"] = ("Add-ons", "Datapacks"), ["Resource Packs"] = ("Add-ons", "Resource Pack"),
-        ["Performance"] = ("Health", "Performance"), ["Log Analyzer"] = ("Health", "Logs"), ["Startup Analyzer"] = ("Health", "Startup"), ["Optimization"] = ("Health", "Optimization"),
+        ["Performance"] = ("Health", "Performance"), ["Log Analyzer"] = ("Health", "Crashes & Logs"), ["Crashes"] = ("Health", "Crashes & Logs"), ["Startup Analyzer"] = ("Health", "Startup"), ["Optimization"] = ("Health", "Optimization"),
         ["Auto Backups"] = ("Backups", "Backups"), ["Scheduler"] = ("Backups", "Scheduled Tasks"),
         ["Templates"] = ("Settings", "Presets"), ["Pre-generate"] = ("Worlds", "Pre-generate"), ["Whitelist"] = ("Players", "Whitelist"), ["Operators"] = ("Players", "Operators"), ["Inventories"] = ("Players", "Inventories"), ["About"] = ("Help", "Help")
     };
@@ -259,7 +259,7 @@ public partial class PrototypeWindow : Window
     {
         if (IsVisible && IsActive) return;
         _tray?.Notify($"{profile.Name} crashed",
-            profile.CrashRecoveryEnabled ? "MystTiq is restarting it automatically." : "Open MystTiq and check Health → Logs to see why.", warning: true);
+            profile.CrashRecoveryEnabled ? "MystTiq is restarting it automatically." : "Open MystTiq and check Health → Crashes & Logs to see why.", warning: true);
     });
 
     /// <summary>
@@ -435,7 +435,7 @@ public partial class PrototypeWindow : Window
                 "Health" => Tabs("Health",
                     ("Health", BuildHealthPage),
                     ("Performance", BuildPerformancePage),
-                    ("Logs", BuildLogAnalyzerPage),
+                    ("Crashes & Logs", BuildLogAnalyzerPage),
                     ("Startup", BuildStartupAnalyzerPage),
                     ("Optimization", BuildOptimizationPage)),
                 "Settings" => Tabs("Settings",
@@ -1537,10 +1537,95 @@ public partial class PrototypeWindow : Window
         return root;
     }
 
+    /// <summary>
+    /// Crash reports and the latest log, explained: the likely cause, the mod or plugin involved,
+    /// and what to do. Reads files only.
+    /// </summary>
     private UIElement BuildLogAnalyzerPage()
     {
-        if (_backend is null) return MessagePage("Log Analyzer", "Backend is not initialized.");
-        var view = new LogAnalyzerView(); view.Bind(_backend.SelectedServer); return view;
+        if (!TrySelected(out var profile, out var unavailable)) return unavailable;
+        var root = new StackPanel();
+
+        var findings = new DataGrid { AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, MinHeight = 160, MaxHeight = 460, Margin = new Thickness(0, 6, 0, 0) };
+        findings.Columns.Add(new DataGridTextColumn { Header = "", Binding = new System.Windows.Data.Binding(nameof(CrashFinding.SeverityText)), Width = DataGridLength.Auto });
+        findings.Columns.Add(new DataGridTextColumn { Header = "What happened", Binding = new System.Windows.Data.Binding(nameof(CrashFinding.Title)), Width = new DataGridLength(1, DataGridLengthUnitType.Star), ElementStyle = WrapStyle() });
+        findings.Columns.Add(new DataGridTextColumn { Header = "Why", Binding = new System.Windows.Data.Binding(nameof(CrashFinding.Explanation)), Width = new DataGridLength(2, DataGridLengthUnitType.Star), ElementStyle = WrapStyle() });
+        findings.Columns.Add(new DataGridTextColumn { Header = "What to do", Binding = new System.Windows.Data.Binding(nameof(CrashFinding.Fix)), Width = new DataGridLength(1.6, DataGridLengthUnitType.Star), ElementStyle = WrapStyle() });
+        findings.Columns.Add(new DataGridTextColumn { Header = "From the file", Binding = new System.Windows.Data.Binding(nameof(CrashFinding.Evidence)), Width = new DataGridLength(1.4, DataGridLengthUnitType.Star), ElementStyle = WrapStyle() });
+        var resultTitle = new TextBlock { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var suspects = Muted(string.Empty);
+        string? shownPath = null;
+        IReadOnlyList<CrashFinding> shown = [];
+
+        async Task ExplainAsync(string path, string label)
+        {
+            resultTitle.Text = $"Reading {label}…"; suspects.Text = string.Empty;
+            try
+            {
+                var (list, names) = await Task.Run(() =>
+                {
+                    var text = CrashAnalyzer.ReadAllShared(path);
+                    return (CrashAnalyzer.Analyze(text, profile.MemoryGb), CrashAnalyzer.Suspects(text));
+                });
+                shown = list; shownPath = path;
+                findings.ItemsSource = list;
+                resultTitle.Text = list.Count == 0 ? $"{label}: nothing wrong found." : $"{label}: {list.Count(f => f.Severity <= FindingSeverity.Error)} problem(s), {list.Count(f => f.Severity > FindingSeverity.Error)} note(s).";
+                suspects.Text = names.Count > 0 ? $"Mods named in the stack trace: {string.Join(", ", names.Take(6))}" : string.Empty;
+            }
+            catch (Exception ex) { resultTitle.Text = $"Couldn't read {label}: {ex.Message}"; }
+        }
+
+        // Crash reports
+        var crashCard = Card(); crashCard.Padding = new Thickness(12); crashCard.Margin = new Thickness(0, 0, 0, 8);
+        var crash = new StackPanel(); crashCard.Child = crash;
+        crash.Children.Add(TitleRow("health", "Crash Reports"));
+        crash.Children.Add(Muted("Minecraft writes a crash report when the server crashes. Pick one to see what went wrong and which mod or plugin was involved."));
+        var reports = CrashAnalyzer.ListCrashReports(profile.Folder);
+        var reportGrid = new DataGrid { ItemsSource = reports, AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, SelectionMode = DataGridSelectionMode.Single, MaxHeight = 200, Margin = new Thickness(0, 6, 0, 0), Visibility = reports.Count == 0 ? Visibility.Collapsed : Visibility.Visible };
+        reportGrid.Columns.Add(new DataGridTextColumn { Header = "When", Binding = new System.Windows.Data.Binding(nameof(CrashReportFile.TimeText)), Width = DataGridLength.Auto });
+        reportGrid.Columns.Add(new DataGridTextColumn { Header = "Description", Binding = new System.Windows.Data.Binding(nameof(CrashReportFile.Description)), Width = new DataGridLength(2, DataGridLengthUnitType.Star) });
+        reportGrid.Columns.Add(new DataGridTextColumn { Header = "File", Binding = new System.Windows.Data.Binding(nameof(CrashReportFile.FileName)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+        reportGrid.SelectionChanged += async (_, _) => { if (reportGrid.SelectedItem is CrashReportFile r) await ExplainAsync(r.Path, $"Crash report from {r.TimeText}"); };
+        crash.Children.Add(reportGrid);
+        if (reports.Count == 0) crash.Children.Add(Muted("No crash reports. Good news."));
+        root.Children.Add(crashCard);
+
+        // Logs
+        var logCard = Card(); logCard.Padding = new Thickness(12); logCard.Margin = new Thickness(0, 0, 0, 8);
+        var log = new StackPanel(); logCard.Child = log;
+        log.Children.Add(TitleRow("loganalyzer", "Server Log"));
+        log.Children.Add(Muted("Many start-up failures (missing mods, wrong Java, port in use) don't write a crash report. They're in the log."));
+        var logButtons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var latest = Path.Combine(profile.Folder, "logs", "latest.log");
+        logButtons.Children.Add(ActionButton("Explain latest.log", async (_, _) => { if (File.Exists(latest)) await ExplainAsync(latest, "latest.log"); else resultTitle.Text = "There's no logs/latest.log yet. Start the server once."; }, "GreenActionButton"));
+        // Forge and NeoForge also keep a more detailed debug.log.
+        var debug = Path.Combine(profile.Folder, "logs", "debug.log");
+        if (File.Exists(debug)) logButtons.Children.Add(ActionButton("Explain debug.log", async (_, _) => await ExplainAsync(debug, "debug.log")));
+        logButtons.Children.Add(ActionButton("Open Logs Folder", (_, _) => OpenFolder(Path.Combine(profile.Folder, "logs"))));
+        log.Children.Add(logButtons);
+        root.Children.Add(logCard);
+
+        // Results
+        var resultCard = Card(); resultCard.Padding = new Thickness(12);
+        var result = new StackPanel(); resultCard.Child = result;
+        result.Children.Add(TitleRow("search", "Explanation"));
+        resultTitle.Text = reports.Count > 0 ? "Pick a crash report above, or explain the log." : "Explain the log to look for problems.";
+        result.Children.Add(resultTitle);
+        result.Children.Add(suspects);
+        result.Children.Add(findings);
+        var resultButtons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        resultButtons.Children.Add(ActionButton("Open File", (_, _) => { if (shownPath is not null) try { Process.Start(new ProcessStartInfo(shownPath) { UseShellExecute = true }); } catch (Exception ex) { ShowError("Could not open the file", ex); } }));
+        resultButtons.Children.Add(ActionButton("Copy Summary", (_, _) =>
+        {
+            if (shown.Count == 0) return;
+            var summary = $"{profile.Name} ({profile.Type} {profile.Version})\n" + string.Join("\n", shown.Select(f => $"- {f.SeverityText}: {f.Title}. {f.Explanation} Fix: {f.Fix}"));
+            try { Clipboard.SetText(summary); resultTitle.Text += " Summary copied."; } catch (Exception ex) { ShowError("Could not copy", ex); }
+        }));
+        result.Children.Add(resultButtons);
+        root.Children.Add(resultCard);
+
+        if (reports.Count > 0 && DateTime.Now - reports[0].Time < TimeSpan.FromDays(1)) reportGrid.SelectedIndex = 0;
+        return root;
     }
 
     private UIElement BuildStartupAnalyzerPage()
