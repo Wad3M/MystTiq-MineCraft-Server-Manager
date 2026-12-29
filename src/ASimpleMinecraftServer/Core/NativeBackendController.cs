@@ -613,11 +613,11 @@ public sealed class NativeBackendController : IDisposable
     }
 
     /// <summary>Installs a Modrinth project by its exact id or slug (never a search guess).</summary>
-    public async Task<PluginRecord> InstallAddonByIdAsync(string projectIdOrSlug, CancellationToken cancellationToken = default)
+    public async Task<PluginRecord> InstallAddonByIdAsync(string projectIdOrSlug, CancellationToken cancellationToken = default, AddonKind? addonKind = null)
     {
         var item = await _pluginCatalog.GetProjectAsync(projectIdOrSlug, cancellationToken)
                    ?? throw new InvalidOperationException($"'{projectIdOrSlug}' was not found on Modrinth.");
-        return await InstallAddonAsync(item, cancellationToken);
+        return await InstallAddonAsync(item, cancellationToken, addonKind);
     }
 
     private (ServerProfile Profile, AddonKind Kind) RequireAddonServer(AddonKind? addonKind = null)
@@ -728,7 +728,7 @@ public sealed class NativeBackendController : IDisposable
 
     // ---- Bedrock crossplay (Geyser + Floodgate) ----
 
-    public bool IsCrossplayInstalled(ServerProfile profile) => GeyserConfig.IsInstalled(profile, Plugins.List(profile));
+    public bool IsCrossplayInstalled(ServerProfile profile) => GeyserConfig.IsInstalled(profile, Plugins.ListAll(profile));
 
     /// <summary>The server's Bedrock UDP port, or null until Geyser has created its config (first start).</summary>
     public int? GetBedrockPort(ServerProfile profile) => Directory.Exists(profile.Folder) ? GeyserConfig.GetBedrockPort(profile.Folder) : null;
@@ -745,8 +745,10 @@ public sealed class NativeBackendController : IDisposable
         var installed = new List<string>();
         if (profile.Type.Equals("Fabric", StringComparison.OrdinalIgnoreCase) && !Plugins.List(profile).Any(p => p.FileName.StartsWith("fabric-api", StringComparison.OrdinalIgnoreCase)))
             installed.Add((await InstallAddonByIdAsync("fabric-api", cancellationToken)).Name);
-        installed.Add((await InstallAddonByIdAsync("geyser", cancellationToken)).Name);
-        installed.Add((await InstallAddonByIdAsync("floodgate", cancellationToken)).Name);
+        // Hybrids run Geyser's Spigot build as a plugin.
+        var kind = AddonKinds.IsHybrid(profile.Type) ? AddonKind.Plugin : (AddonKind?)null;
+        installed.Add((await InstallAddonByIdAsync("geyser", cancellationToken, kind)).Name);
+        installed.Add((await InstallAddonByIdAsync("floodgate", cancellationToken, kind)).Name);
         ConfigureCrossplay(profile, SuggestBedrockPort(profile));
         return installed;
     }
@@ -755,7 +757,7 @@ public sealed class NativeBackendController : IDisposable
     public bool ConfigureCrossplay(ServerProfile profile, int bedrockPort)
     {
         if (bedrockPort is < 1 or > 65535) throw new InvalidOperationException("The Bedrock port must be between 1 and 65535.");
-        var floodgate = Plugins.List(profile).Any(p => p.Name.Contains("floodgate", StringComparison.OrdinalIgnoreCase) || p.FileName.Contains("floodgate", StringComparison.OrdinalIgnoreCase));
+        var floodgate = Plugins.ListAll(profile).Any(p => p.Name.Contains("floodgate", StringComparison.OrdinalIgnoreCase) || p.FileName.Contains("floodgate", StringComparison.OrdinalIgnoreCase));
         return GeyserConfig.Configure(profile.Folder, bedrockPort, floodgate);
     }
 

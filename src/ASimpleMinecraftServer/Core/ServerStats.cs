@@ -66,7 +66,7 @@ public static partial class TpsParser
     private static double? Number(string text) =>
         double.TryParse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : null;
 
-    [GeneratedRegex("§[0-9a-fk-orx]", RegexOptions.IgnoreCase)] private static partial Regex ColourCode();
+    [GeneratedRegex(@"§[0-9a-fk-orx]|\x1b\[[0-9;]*m", RegexOptions.IgnoreCase)] private static partial Regex ColourCode();
     [GeneratedRegex(@"TPS from last 1m, 5m, 15m:\s*(\d+(?:[.,]\d+)?)")] private static partial Regex PaperTps();
     [GeneratedRegex(@"Overall\s*:\s*Mean tick time:\s*(\d+(?:[.,]\d+)?)\s*ms\.?\s*Mean TPS:\s*(\d+(?:[.,]\d+)?)")] private static partial Regex ForgeOverall();
     [GeneratedRegex(@"Overall\s*:\s*(\d+(?:[.,]\d+)?)\s*TPS\s*\((\d+(?:[.,]\d+)?)\s*ms/tick\)")] private static partial Regex NeoForgeOverall();

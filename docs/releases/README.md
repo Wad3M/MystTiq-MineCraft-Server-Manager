@@ -2,7 +2,8 @@
 
 | Version | Notes |
 |---|---|
-| **0.20.0** (current) | [Live server stats: TPS, MSPT and charts](RELEASE_NOTES_v0.20.0.md) |
+| **0.20.1** (current) | [Fixes: crossplay on hybrid servers, TPS colour codes](RELEASE_NOTES_v0.20.1.md) |
+| 0.20.0 | [Live server stats: TPS, MSPT and charts](RELEASE_NOTES_v0.20.0.md) |
 | 0.19.0 | [Crashes and logs explained](RELEASE_NOTES_v0.19.0.md) |
 | 0.18.0 | [Player inventories](RELEASE_NOTES_v0.18.0.md) |
 | 0.17.0 | [Check Mods: find what stops a modded server starting](RELEASE_NOTES_v0.17.0.md) |
