@@ -51,6 +51,7 @@ public sealed class NativeBackendController : IDisposable
         get { lock (_instances) return _instances.Values.Where(i => i.IsRunning).Select(i => i.Profile).ToList(); }
     }
     public bool IsServerRunning(ServerProfile profile) => GetInstance(profile).IsRunning;
+    public bool GetInstanceCanSendCommands(ServerProfile profile) => GetInstance(profile).CanSendCommands;
     public bool IsRestartPending(ServerProfile profile) => GetInstance(profile).PendingRestart is not null;
     public string DataDirectory { get; }
     public string BackupRoot => Backups.BackupRoot;

@@ -34,7 +34,7 @@ public partial class PrototypeWindow : Window
         ["Plugin Packs"] = ("Add-ons", "Plugin Packs"), ["Bedrock Crossplay"] = ("Add-ons", "Bedrock Crossplay"), ["Datapacks"] = ("Add-ons", "Datapacks"), ["Resource Packs"] = ("Add-ons", "Resource Pack"),
         ["Performance"] = ("Health", "Performance"), ["Log Analyzer"] = ("Health", "Logs"), ["Startup Analyzer"] = ("Health", "Startup"), ["Optimization"] = ("Health", "Optimization"),
         ["Auto Backups"] = ("Backups", "Backups"), ["Scheduler"] = ("Backups", "Scheduled Tasks"),
-        ["Templates"] = ("Settings", "Presets"), ["Pre-generate"] = ("Worlds", "Pre-generate"), ["Whitelist"] = ("Players", "Whitelist"), ["Operators"] = ("Players", "Operators"), ["About"] = ("Help", "Help")
+        ["Templates"] = ("Settings", "Presets"), ["Pre-generate"] = ("Worlds", "Pre-generate"), ["Whitelist"] = ("Players", "Whitelist"), ["Operators"] = ("Players", "Operators"), ["Inventories"] = ("Players", "Inventories"), ["About"] = ("Help", "Help")
     };
     private readonly Dictionary<string, string> _selectedTabs = new(StringComparer.OrdinalIgnoreCase);
     private string? _activeTab;
@@ -420,6 +420,7 @@ public partial class PrototypeWindow : Window
                     ("Pre-generate", BuildPregenPage)),
                 "Players" => Tabs("Players",
                     ("Online", BuildPlayersPage),
+                    ("Inventories", BuildInventoriesPage),
                     ("Whitelist", () => BuildPlayerListPage(PlayerListFiles.Whitelist)),
                     ("Operators", () => BuildPlayerListPage(PlayerListFiles.Ops))),
                 "Add-ons" => Tabs("Add-ons",
@@ -1071,6 +1072,92 @@ public partial class PrototypeWindow : Window
         stack.Children.Add(buttons);
         _backend.RequestPlayers();
         return stack;
+    }
+
+    /// <summary>
+    /// Players' inventories, armour and ender chests read from the world's playerdata files, with a
+    /// search across everyone ("who has the netherite?"). Read-only.
+    /// </summary>
+    private UIElement BuildInventoriesPage()
+    {
+        if (!TrySelected(out var profile, out var unavailable)) return unavailable;
+        var root = new StackPanel();
+        var card = Card(); card.Padding = new Thickness(12);
+        var stack = new StackPanel(); card.Child = stack;
+        stack.Children.Add(TitleRow("players", "Player Inventories"));
+        stack.Children.Add(Muted("What each player is carrying, wearing and has in their ender chest, including modded items and what's inside shulker boxes. It's read from the last save: the server saves online players every few minutes and when they leave. Nothing is changed."));
+
+        var row = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var player = new ComboBox { MinWidth = 200, Margin = new Thickness(0, 0, 6, 6) };
+        var search = new TextBox { MinWidth = 240, Margin = new Thickness(0, 0, 6, 6), ToolTip = "Find an item by name, id or mod, e.g. diamond, create:wrench or create" };
+        row.Children.Add(new TextBlock { Text = "Player:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) });
+        row.Children.Add(player);
+        row.Children.Add(new TextBlock { Text = "Find item:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 6) });
+        row.Children.Add(search);
+        stack.Children.Add(row);
+        var status = Muted("Reading player data…");
+        stack.Children.Add(status);
+
+        var grid = new DataGrid { AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, MinHeight = 280, MaxHeight = 520, Margin = new Thickness(0, 8, 0, 0) };
+        grid.Columns.Add(new DataGridTextColumn { Header = "Player", Binding = new System.Windows.Data.Binding(nameof(InventoryItem.Player)), Width = DataGridLength.Auto });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Where", Binding = new System.Windows.Data.Binding(nameof(InventoryItem.Where)), Width = DataGridLength.Auto });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Item", Binding = new System.Windows.Data.Binding(nameof(InventoryItem.Name)), Width = new DataGridLength(1.2, DataGridLengthUnitType.Star) });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Count", Binding = new System.Windows.Data.Binding(nameof(InventoryItem.Count)), Width = DataGridLength.Auto });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Mod", Binding = new System.Windows.Data.Binding(nameof(InventoryItem.Mod)), Width = DataGridLength.Auto });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Details", Binding = new System.Windows.Data.Binding(nameof(InventoryItem.Details)), Width = new DataGridLength(2, DataGridLengthUnitType.Star), ElementStyle = WrapStyle() });
+        grid.Columns.Add(new DataGridTextColumn { Header = "Id", Binding = new System.Windows.Data.Binding(nameof(InventoryItem.Id)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+        stack.Children.Add(grid);
+
+        IReadOnlyList<PlayerSnapshot> players = [];
+        void Apply()
+        {
+            var selected = player.SelectedItem as PlayerSnapshot;
+            var text = search.Text.Trim();
+            var items = (selected is null ? players.SelectMany(p => p.Items) : selected.Items)
+                .Where(i => text.Length == 0 || i.Name.Contains(text, StringComparison.OrdinalIgnoreCase) || i.Id.Contains(text, StringComparison.OrdinalIgnoreCase) || i.Details.Contains(text, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            grid.ItemsSource = items;
+            if (players.Count == 0) return;
+            status.Text = selected is not null
+                ? $"{selected.Summary}  •  saved {selected.SavedAt:g}" + (text.Length > 0 ? $"  •  {items.Count} matching stack(s), {items.Sum(i => i.Count)} item(s)" : string.Empty)
+                : text.Length > 0
+                    ? $"{items.Sum(i => i.Count)} '{text}' item(s) in {items.Count} stack(s), held by {items.Select(i => i.Player).Distinct().Count()} of {players.Count} players."
+                    : $"{players.Count} players, {items.Count} stacks. Pick a player, or type to find an item across everyone.";
+        }
+        player.SelectionChanged += (_, _) => Apply();
+        search.TextChanged += (_, _) => Apply();
+
+        async Task LoadAsync()
+        {
+            status.Text = "Reading player data…";
+            try
+            {
+                players = await Task.Run(() => PlayerInventoryService.ReadAll(profile.Folder));
+                var choices = new List<object> { "All players" };
+                choices.AddRange(players);
+                player.ItemsSource = choices;
+                player.SelectedIndex = 0;
+                if (players.Count == 0) status.Text = $"No player data yet in {PlayerInventoryService.PlayerDataFolder(profile.Folder)}. It appears after someone has joined.";
+                Apply();
+            }
+            catch (Exception ex) { status.Text = $"Couldn't read player data: {ex.Message}"; }
+        }
+
+        var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        buttons.Children.Add(ActionButton("Refresh", async (_, _) => await LoadAsync()));
+        buttons.Children.Add(ActionButton("Save Now and Refresh", async (_, _) =>
+        {
+            if (!_backend!.IsServerRunning(profile) || !_backend.GetInstanceCanSendCommands(profile)) { status.Text = "The server isn't running, so the files are already up to date."; await LoadAsync(); return; }
+            try { _backend.SendCommand(profile, "save-all"); } catch (Exception ex) { status.Text = ex.Message; return; }
+            status.Text = "Asked the server to save…";
+            await Task.Delay(3000);
+            await LoadAsync();
+        }, "GreenActionButton"));
+        buttons.Children.Add(ActionButton("Open Folder", (_, _) => { var folder = PlayerInventoryService.PlayerDataFolder(profile.Folder); if (Directory.Exists(folder)) OpenFolder(folder); else status.Text = "There's no playerdata folder yet."; }));
+        stack.Children.Add(buttons);
+        root.Children.Add(card);
+        _ = LoadAsync();
+        return root;
     }
 
     /// <summary>
@@ -1931,7 +2018,7 @@ public partial class PrototypeWindow : Window
         "Dashboard" => "All your servers at a glance",
         "Create Server" => "Install a new server or add an existing one",
         "Console" => "Live output and commands for the selected server",
-        "Players" => "Who's online, the whitelist, and operators",
+        "Players" => "Who's online, inventories, the whitelist, and operators",
         "Worlds" => "Import, rename, archive, and delete worlds",
         "Add-ons" => "Plugins or mods, Bedrock crossplay, plugin packs, datapacks, and the resource pack",
         "Backups" => "Manual and automatic backups, and scheduled tasks",
