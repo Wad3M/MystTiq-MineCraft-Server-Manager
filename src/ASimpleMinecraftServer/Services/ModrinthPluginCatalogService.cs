@@ -23,10 +23,10 @@ public sealed class ModrinthPluginCatalogService : IDisposable
     /// <summary>
     /// Searches Modrinth for server-side add-ons that match the server's loader and Minecraft version.
     /// </summary>
-    public async Task<IReadOnlyList<PluginCatalogItem>> SearchAsync(string query, string minecraftVersion, string serverType, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PluginCatalogItem>> SearchAsync(string query, string minecraftVersion, string serverType, CancellationToken cancellationToken, AddonKind? addonKind = null)
     {
-        var kind = AddonKinds.For(new ServerProfile { Type = serverType });
-        var loaders = AddonKinds.ModrinthLoaders(serverType);
+        var kind = addonKind ?? AddonKinds.For(new ServerProfile { Type = serverType });
+        var loaders = AddonKinds.ModrinthLoaders(serverType, kind);
         var facets = JsonSerializer.Serialize(new[]
         {
             new[] { kind == AddonKind.Mod ? "project_type:mod" : "project_type:plugin" },
@@ -75,9 +75,9 @@ public sealed class ModrinthPluginCatalogService : IDisposable
     public async Task ResolveInstallAsync(PluginCatalogItem item, string minecraftVersion, CancellationToken cancellationToken) =>
         await ResolveInstallAsync(item, minecraftVersion, "Paper", cancellationToken);
 
-    public async Task ResolveInstallAsync(PluginCatalogItem item, string minecraftVersion, string serverType, CancellationToken cancellationToken)
+    public async Task ResolveInstallAsync(PluginCatalogItem item, string minecraftVersion, string serverType, CancellationToken cancellationToken, AddonKind? addonKind = null)
     {
-        var loaders = Uri.EscapeDataString(JsonSerializer.Serialize(AddonKinds.ModrinthLoaders(serverType)));
+        var loaders = Uri.EscapeDataString(JsonSerializer.Serialize(AddonKinds.ModrinthLoaders(serverType, addonKind)));
         var versions = Uri.EscapeDataString(JsonSerializer.Serialize(new[] { minecraftVersion }));
         var url = $"project/{Uri.EscapeDataString(item.ProjectId)}/version?loaders={loaders}&game_versions={versions}";
         using var response = await _httpClient.GetAsync(url, cancellationToken);
@@ -98,7 +98,7 @@ public sealed class ModrinthPluginCatalogService : IDisposable
 
 
     /// <summary>Finds the installed add-on on Modrinth and the newest release for this loader and Minecraft version.</summary>
-    public async Task ResolveInstalledUpdateAsync(PluginRecord plugin, string minecraftVersion, string serverType, CancellationToken cancellationToken)
+    public async Task ResolveInstalledUpdateAsync(PluginRecord plugin, string minecraftVersion, string serverType, CancellationToken cancellationToken, AddonKind? addonKind = null)
     {
         plugin.LatestVersion = "—";
         plugin.UpdateStatus = "Checking...";
@@ -107,11 +107,11 @@ public sealed class ModrinthPluginCatalogService : IDisposable
         plugin.UpdateFileName = null;
         plugin.UpdateSha512 = null;
 
-        var kind = AddonKinds.For(new ServerProfile { Type = serverType });
+        var kind = addonKind ?? AddonKinds.For(new ServerProfile { Type = serverType });
         var facets = JsonSerializer.Serialize(new[]
         {
             new[] { kind == AddonKind.Mod ? "project_type:mod" : "project_type:plugin" },
-            AddonKinds.ModrinthLoaders(serverType).Select(loader => $"categories:{loader}").ToArray(),
+            AddonKinds.ModrinthLoaders(serverType, kind).Select(loader => $"categories:{loader}").ToArray(),
             new[] { $"versions:{minecraftVersion}" },
             new[] { "server_side:required", "server_side:optional" }
         });
@@ -138,7 +138,7 @@ public sealed class ModrinthPluginCatalogService : IDisposable
             Description = hit.Description,
             Downloads = hit.Downloads
         };
-        await ResolveInstallAsync(item, minecraftVersion, serverType, cancellationToken);
+        await ResolveInstallAsync(item, minecraftVersion, serverType, cancellationToken, kind);
         if (!item.CanInstall)
         {
             plugin.UpdateStatus = "No compatible release";

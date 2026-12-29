@@ -253,7 +253,7 @@ public sealed class NativeBackendController : IDisposable
         var existing = Servers.FirstOrDefault(s => PathsEqual(s.Folder, folder));
         if (existing is not null) { SelectServer(existing); return existing; }
 
-        var jar = ServerFolderInspector.FindForgeLaunchTarget(folder) ?? ServerFolderInspector.FindServerJar(folder);
+        var jar = ServerFolderInspector.FindLaunchTarget(folder);
         var profile = new ServerProfile
         {
             Name = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
@@ -522,11 +522,11 @@ public sealed class NativeBackendController : IDisposable
     {
         if (AddonKinds.For(profile) == AddonKind.None) return [];
         var problems = new List<string>();
-        foreach (var addon in Plugins.List(profile).Where(p => p.IsEnabled))
+        foreach (var addon in Plugins.ListAll(profile).Where(p => p.IsEnabled))
         {
             try
             {
-                await _pluginCatalog.ResolveInstalledUpdateAsync(addon, minecraftVersion, profile.Type, cancellationToken);
+                await _pluginCatalog.ResolveInstalledUpdateAsync(addon, minecraftVersion, profile.Type, cancellationToken, addon.Kind == AddonKind.None ? null : addon.Kind);
                 if (addon.UpdateStatus == "No compatible release") problems.Add($"{addon.Name}: no {minecraftVersion} version yet");
                 else if (addon.UpdateStatus == "Not found on Modrinth") problems.Add($"{addon.Name}: not on Modrinth, check it yourself");
             }
@@ -574,27 +574,27 @@ public sealed class NativeBackendController : IDisposable
     public sealed record PluginPackResult(IReadOnlyList<string> Installed, IReadOnlyList<string> Skipped);
 
     /// <summary>Searches Modrinth for plugins or mods that fit the selected server.</summary>
-    public Task<IReadOnlyList<PluginCatalogItem>> SearchAddonsAsync(string query, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<PluginCatalogItem>> SearchAddonsAsync(string query, CancellationToken cancellationToken = default, AddonKind? addonKind = null)
     {
-        var (profile, kind) = RequireAddonServer();
-        return _pluginCatalog.SearchAsync(query, profile.Version, profile.Type, cancellationToken);
+        var (profile, kind) = RequireAddonServer(addonKind);
+        return _pluginCatalog.SearchAsync(query, profile.Version, profile.Type, cancellationToken, kind);
     }
 
     /// <summary>
     /// Downloads the newest compatible build of a Modrinth project, verifies its SHA-512,
     /// checks it is the right kind of add-on, and installs it into plugins/ or mods/.
     /// </summary>
-    public async Task<PluginRecord> InstallAddonAsync(PluginCatalogItem item, CancellationToken cancellationToken = default)
+    public async Task<PluginRecord> InstallAddonAsync(PluginCatalogItem item, CancellationToken cancellationToken = default, AddonKind? addonKind = null)
     {
-        var (profile, kind) = RequireAddonServer();
-        await _pluginCatalog.ResolveInstallAsync(item, profile.Version, profile.Type, cancellationToken);
+        var (profile, kind) = RequireAddonServer(addonKind);
+        await _pluginCatalog.ResolveInstallAsync(item, profile.Version, profile.Type, cancellationToken, kind);
         if (!item.CanInstall || string.IsNullOrWhiteSpace(item.FileName))
             throw new InvalidOperationException($"{item.Name} has no {profile.Type} build for Minecraft {profile.Version}.");
         var temp = Path.Combine(Path.GetTempPath(), "MystTiq-" + Guid.NewGuid().ToString("N") + ".jar");
         try
         {
             await _pluginCatalog.DownloadAsync(item, temp, cancellationToken);
-            var record = Plugins.InstallDownloaded(profile, temp, item.FileName, overwrite: true);
+            var record = Plugins.InstallDownloaded(profile, temp, item.FileName, overwrite: true, kind);
             GetInstance(profile).AddConsole($"[Manager] Installed {AddonKinds.Noun(kind)} {item.Name} {item.LatestVersion}. Restart the server to load it.");
             StateChanged?.Invoke(this, EventArgs.Empty);
             return record;
@@ -610,12 +610,14 @@ public sealed class NativeBackendController : IDisposable
         return await InstallAddonAsync(item, cancellationToken);
     }
 
-    private (ServerProfile Profile, AddonKind Kind) RequireAddonServer()
+    private (ServerProfile Profile, AddonKind Kind) RequireAddonServer(AddonKind? addonKind = null)
     {
         var profile = RequireSelected();
-        var kind = AddonKinds.For(profile);
+        var kind = addonKind ?? AddonKinds.For(profile);
         if (kind == AddonKind.None)
             throw new InvalidOperationException($"{profile.Type} servers don't support plugins or mods. Create a Paper, Purpur, Folia, Fabric, Forge or NeoForge server to use add-ons.");
+        if (!AddonKinds.KindsFor(profile).Contains(kind))
+            throw new InvalidOperationException($"{profile.Type} servers don't load {AddonKinds.Noun(kind)}s.");
         if (string.IsNullOrWhiteSpace(profile.Version) || profile.Version.Equals("Detected", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Set this server's Minecraft version in Settings first, so MystTiq can pick compatible add-ons.");
         return (profile, kind);
@@ -676,7 +678,7 @@ public sealed class NativeBackendController : IDisposable
     // ---- World pre-generation (Chunky) ----
 
     public bool IsChunkyInstalled(ServerProfile profile) =>
-        Directory.Exists(profile.Folder) && Plugins.List(profile).Any(p => p.Name.Equals("Chunky", StringComparison.OrdinalIgnoreCase) || p.FileName.StartsWith("Chunky", StringComparison.OrdinalIgnoreCase));
+        Directory.Exists(profile.Folder) && Plugins.ListAll(profile).Any(p => p.Name.Equals("Chunky", StringComparison.OrdinalIgnoreCase) || p.FileName.StartsWith("Chunky", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Installs Chunky from Modrinth (exact project, hash checked) on the selected server.</summary>
     public async Task<string> InstallChunkyAsync(CancellationToken cancellationToken = default) =>

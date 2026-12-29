@@ -28,6 +28,26 @@ public static partial class ServerFolderInspector
     }
 
     /// <summary>
+    /// The launcher JAR of a hybrid server (Mohist, Arclight, Youer, Ketting, Magma), which runs
+    /// Forge mods and Bukkit plugins together. Null when the folder has none.
+    /// </summary>
+    public static string? FindHybridJar(string folder)
+    {
+        if (!Directory.Exists(folder)) return null;
+        return Directory.EnumerateFiles(folder, "*.jar", SearchOption.TopDirectoryOnly)
+            .Select(path => Path.GetFileName(path)!)
+            .Where(name => HybridJar().IsMatch(name) && !name.Contains("installer", StringComparison.OrdinalIgnoreCase))
+            // The newest file wins when an update left the old launcher behind.
+            .OrderByDescending(name => File.GetLastWriteTimeUtc(Path.Combine(folder, name)))
+            .ThenByDescending(name => name, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+    }
+
+    /// <summary>What Add Existing Server launches: a hybrid JAR, then a Forge/NeoForge install, then the server JAR.</summary>
+    public static string FindLaunchTarget(string folder) =>
+        FindHybridJar(folder) ?? FindForgeLaunchTarget(folder) ?? FindServerJar(folder);
+
+    /// <summary>
     /// How to start a Forge/NeoForge server installed in <paramref name="folder"/>: the
     /// "@libraries/.../win_args.txt" argument file modern installers write, or the root forge JAR
     /// older ones produce. Null when the folder holds neither.
@@ -58,6 +78,8 @@ public static partial class ServerFolderInspector
     public static string DetectServerType(string folder, string jar)
     {
         var name = jar.ToLowerInvariant();
+        if (HybridJar().Match(Path.GetFileName(jar)) is { Success: true } hybrid)
+            return Models.AddonKinds.HybridTypes.First(type => type.Equals(hybrid.Groups[1].Value, StringComparison.OrdinalIgnoreCase));
         if (name.Contains("neoforged")) return "NeoForge";
         if (name.Contains("minecraftforge") || name.StartsWith("forge-", StringComparison.Ordinal)) return "Forge";
         if (name.Contains("folia")) return "Folia";
@@ -78,6 +100,8 @@ public static partial class ServerFolderInspector
     public static string DetectVersion(string folder, string jar)
     {
         // Forge: ".../forge/1.20.1-47.3.0/win_args.txt" or "forge-1.20.1-47.3.0.jar"; NeoForge: ".../neoforge/21.1.72/win_args.txt".
+        var hybrid = HybridJar().Match(Path.GetFileName(jar));
+        if (hybrid.Success && hybrid.Groups[2].Success) return hybrid.Groups[2].Value;
         var forge = ForgeVersionInPath().Match(jar.Replace('\\', '/'));
         if (forge.Success) return forge.Groups[1].Value;
         var neo = NeoForgeVersionInPath().Match(jar.Replace('\\', '/'));
@@ -120,6 +144,10 @@ public static partial class ServerFolderInspector
 
         return string.Empty;
     }
+
+    // mohist-1.20.1-xxxx-server.jar, arclight-forge-1.20.1-1.0.5.jar, youer-neoforge-1.21.1-....jar, ketting-1.20.1-...jar, magma-1.18.2-...jar
+    [GeneratedRegex(@"^(mohist|arclight|youer|ketting|magma)(?:[-_](?:forge|neoforge|server|launcher))?(?:[-_](1\.\d+(?:\.\d+)?))?.*\.jar$", RegexOptions.IgnoreCase)]
+    private static partial Regex HybridJar();
 
     [GeneratedRegex(@"forge[/-](1\.\d+(?:\.\d+)?)-")]
     private static partial Regex ForgeVersionInPath();

@@ -11,12 +11,16 @@ namespace ASimpleMinecraftServer.Core;
 /// </summary>
 public sealed class PluginService
 {
-    public string GetPluginFolder(ServerProfile profile) =>
-        Path.Combine(profile.Folder, AddonKinds.FolderName(AddonKinds.For(profile)));
+    public string GetPluginFolder(ServerProfile profile, AddonKind? kind = null) =>
+        Path.Combine(profile.Folder, AddonKinds.FolderName(kind ?? AddonKinds.For(profile)));
 
-    public IReadOnlyList<PluginRecord> List(ServerProfile profile)
+    /// <summary>Add-ons of every kind the server loads (mods and plugins on hybrid servers).</summary>
+    public IReadOnlyList<PluginRecord> ListAll(ServerProfile profile) =>
+        AddonKinds.KindsFor(profile).SelectMany(kind => List(profile, kind)).ToList();
+
+    public IReadOnlyList<PluginRecord> List(ServerProfile profile, AddonKind? kind = null)
     {
-        var folder = GetPluginFolder(profile);
+        var folder = GetPluginFolder(profile, kind);
         if (!Directory.Exists(folder)) return Array.Empty<PluginRecord>();
 
         var records = Directory.EnumerateFiles(folder, "*", SearchOption.TopDirectoryOnly)
@@ -33,7 +37,7 @@ public sealed class PluginService
         return records;
     }
 
-    public PluginRecord Install(ServerProfile profile, string sourcePath, bool overwrite)
+    public PluginRecord Install(ServerProfile profile, string sourcePath, bool overwrite, AddonKind? kind = null)
     {
         if (!File.Exists(sourcePath)) throw new FileNotFoundException("The selected plugin file was not found.", sourcePath);
         if (!sourcePath.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
@@ -41,9 +45,9 @@ public sealed class PluginService
 
         var candidate = ReadRecord(sourcePath);
         if (!candidate.IsReadableJar) throw new InvalidDataException("The selected file is not a readable JAR/ZIP archive.");
-        EnsureMatchesServer(profile, candidate, "selected JAR");
+        EnsureMatchesServer(profile, candidate, "selected JAR", kind);
 
-        var folder = GetPluginFolder(profile);
+        var folder = GetPluginFolder(profile, kind);
         Directory.CreateDirectory(folder);
         var destination = Path.Combine(folder, Path.GetFileName(sourcePath));
         if (File.Exists(destination) && !overwrite)
@@ -53,15 +57,15 @@ public sealed class PluginService
     }
 
 
-    public PluginRecord InstallDownloaded(ServerProfile profile, string temporaryPath, string destinationFileName, bool overwrite)
+    public PluginRecord InstallDownloaded(ServerProfile profile, string temporaryPath, string destinationFileName, bool overwrite, AddonKind? kind = null)
     {
         if (!File.Exists(temporaryPath)) throw new FileNotFoundException("The downloaded plugin file was not found.", temporaryPath);
         if (!destinationFileName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The catalog download is not a plugin JAR.");
         var candidate = ReadRecord(temporaryPath);
         if (!candidate.IsReadableJar) throw new InvalidDataException("The downloaded file is not a readable JAR/ZIP archive.");
-        EnsureMatchesServer(profile, candidate, "downloaded JAR");
-        var folder = GetPluginFolder(profile);
+        EnsureMatchesServer(profile, candidate, "downloaded JAR", kind);
+        var folder = GetPluginFolder(profile, kind);
         Directory.CreateDirectory(folder);
         var destination = Path.Combine(folder, Path.GetFileName(destinationFileName));
         if (File.Exists(destination) && !overwrite) throw new IOException($"{Path.GetFileName(destination)} is already installed.");
@@ -75,9 +79,9 @@ public sealed class PluginService
         if (!File.Exists(temporaryPath)) throw new FileNotFoundException("The downloaded plugin update was not found.", temporaryPath);
         var candidate = ReadRecord(temporaryPath);
         if (!candidate.IsReadableJar) throw new InvalidDataException("The downloaded update is not a readable JAR/ZIP archive.");
-        EnsureMatchesServer(profile, candidate, "downloaded update");
+        EnsureMatchesServer(profile, candidate, "downloaded update", installed.Kind == AddonKind.None ? null : installed.Kind);
 
-        var folder = GetPluginFolder(profile);
+        var folder = Path.GetDirectoryName(installed.FullPath) ?? GetPluginFolder(profile, installed.Kind);
         Directory.CreateDirectory(folder);
         var enabledDestination = Path.Combine(folder, Path.GetFileName(destinationFileName));
         if (!enabledDestination.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
@@ -121,9 +125,10 @@ public sealed class PluginService
     }
 
     /// <summary>Refuses JARs that are not the right kind of add-on for this server.</summary>
-    private static void EnsureMatchesServer(ServerProfile profile, PluginRecord candidate, string what)
+    private static void EnsureMatchesServer(ServerProfile profile, PluginRecord candidate, string what, AddonKind? expected = null)
     {
-        var kind = AddonKinds.For(profile);
+        var kind = expected ?? AddonKinds.For(profile);
+        if (expected is not null && !AddonKinds.KindsFor(profile).Contains(expected.Value)) kind = AddonKind.None;
         if (kind == AddonKind.None)
             throw new InvalidOperationException($"{profile.Type} servers don't support plugins or mods. Use a Paper, Purpur, Folia, Fabric, Forge or NeoForge server.");
         if (kind == AddonKind.Plugin && candidate.Kind != AddonKind.Plugin)
@@ -146,6 +151,8 @@ public sealed class PluginService
         "fabric" => modLoader == "fabric",
         "forge" => modLoader == "forge",
         "neoforge" => modLoader is "neoforge" or "forge",
+        // Hybrids run on Forge (Mohist, Ketting, Magma) or NeoForge (Youer); Arclight has builds of both.
+        _ when AddonKinds.IsHybrid(serverType) => modLoader is "forge" or "neoforge",
         _ => false
     };
 

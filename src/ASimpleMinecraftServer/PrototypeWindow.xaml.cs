@@ -59,6 +59,7 @@ public partial class PrototypeWindow : Window
     private readonly Dictionary<string, Button> _toolbarButtons = new(StringComparer.OrdinalIgnoreCase);
     private DispatcherTimer? _statusTimer;
     private bool _sidebarCollapsed;
+    private AddonKind _addonView = AddonKind.Mod;
     // The dashboard rebuilds every second, so connection details live here between rebuilds.
     private IReadOnlyList<string> _lanAddresses = [];
     private IReadOnlyList<(string Network, string Address)> _overlayAddresses = [];
@@ -516,7 +517,7 @@ public partial class PrototypeWindow : Window
         {
             var backups = Safe(() => _backend.Backups.List(selected).Count, 0);
             var worlds = Safe(() => _backend.Worlds.Scan(selected).Count, 0);
-            var plugins = Safe(() => _backend.Plugins.List(selected).Count, 0);
+            var plugins = Safe(() => _backend.Plugins.ListAll(selected).Count, 0);
             protection.Children.Add(InfoLine("Backups", backups.ToString()));
             protection.Children.Add(InfoLine("Worlds", worlds.ToString()));
             protection.Children.Add(InfoLine("Add-ons", plugins.ToString()));
@@ -1148,19 +1149,33 @@ public partial class PrototypeWindow : Window
     private UIElement BuildAddonsPage()
     {
         if (!TrySelected(out var profile, out var unavailable)) return unavailable;
-        var kind = AddonKinds.For(profile);
-        if (kind == AddonKind.None)
+        var kinds = AddonKinds.KindsFor(profile);
+        if (kinds.Count == 0)
             return MessagePage("Add-ons", $"{profile.Type} servers can't load plugins or mods.\n\nTo use add-ons, create a Paper, Purpur, or Folia server (plugins) or a Fabric, Forge or NeoForge server (mods). If this server already is one of those, set its type in Settings.");
 
+        // Hybrid servers (Mohist, Arclight…) load mods and plugins: let the user switch between them.
+        var kind = kinds.Contains(_addonView) ? _addonView : kinds[0];
         var noun = AddonKinds.Noun(kind);
         var nouns = noun + "s";
         var root = new StackPanel();
+        if (kinds.Count > 1)
+        {
+            var switchCard = Card(); switchCard.Padding = new Thickness(12); switchCard.Margin = new Thickness(0, 0, 0, 8);
+            var switchRow = new WrapPanel(); switchCard.Child = switchRow;
+            switchRow.Children.Add(new TextBlock { Text = $"{profile.Type} runs Forge mods and Bukkit plugins together. Showing: ", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6), TextWrapping = TextWrapping.Wrap });
+            foreach (var option in kinds)
+            {
+                var label = option == AddonKind.Mod ? "Mods (mods folder)" : "Plugins (plugins folder)";
+                switchRow.Children.Add(ActionButton(label, (_, _) => { _addonView = option; Navigate("Add-ons"); }, option == kind ? "GreenActionButton" : "SmallButton"));
+            }
+            root.Children.Add(switchCard);
+        }
 
         // Installed add-ons
         var installedCard = Card(); installedCard.Padding = new Thickness(12); installedCard.Margin = new Thickness(0, 0, 0, 8);
         var installed = new StackPanel(); installedCard.Child = installed;
         installed.Children.Add(TitleRow("plugins_nav", $"Installed {nouns} ({AddonKinds.FolderName(kind)} folder)"));
-        var grid = new DataGrid { ItemsSource = _backend!.Plugins.List(profile), AutoGenerateColumns = false, IsReadOnly = true, SelectionMode = DataGridSelectionMode.Single, MinHeight = 160, CanUserAddRows = false };
+        var grid = new DataGrid { ItemsSource = _backend!.Plugins.List(profile, kind), AutoGenerateColumns = false, IsReadOnly = true, SelectionMode = DataGridSelectionMode.Single, MinHeight = 160, CanUserAddRows = false };
         grid.Columns.Add(new DataGridTextColumn { Header = "Name", Binding = new System.Windows.Data.Binding(nameof(PluginRecord.Name)), Width = new DataGridLength(2, DataGridLengthUnitType.Star) });
         grid.Columns.Add(new DataGridTextColumn { Header = "Version", Binding = new System.Windows.Data.Binding(nameof(PluginRecord.Version)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
         grid.Columns.Add(new DataGridTextColumn { Header = "Status", Binding = new System.Windows.Data.Binding(nameof(PluginRecord.StatusText)), Width = DataGridLength.Auto });
@@ -1168,10 +1183,10 @@ public partial class PrototypeWindow : Window
         grid.Columns.Add(new DataGridTextColumn { Header = "Needs", Binding = new System.Windows.Data.Binding(nameof(PluginRecord.Dependencies)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
         installed.Children.Add(grid);
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        buttons.Children.Add(ActionButton("Install from File…", (_, _) => { var file = PickFile($"{char.ToUpper(noun[0]) + noun[1..]} JAR (*.jar)|*.jar"); if (file is null) return; try { _backend.Plugins.Install(profile, file, Confirm($"Overwrite an existing {noun} with the same filename if necessary?")); } catch (Exception ex) { ShowError($"Could not install {noun}", ex); } Navigate("Add-ons"); }));
+        buttons.Children.Add(ActionButton("Install from File…", (_, _) => { var file = PickFile($"{char.ToUpper(noun[0]) + noun[1..]} JAR (*.jar)|*.jar"); if (file is null) return; try { _backend.Plugins.Install(profile, file, Confirm($"Overwrite an existing {noun} with the same filename if necessary?"), kind); } catch (Exception ex) { ShowError($"Could not install {noun}", ex); } Navigate("Add-ons"); }));
         buttons.Children.Add(ActionButton("Enable / Disable", (_, _) => { if (grid.SelectedItem is PluginRecord p) { _backend.Plugins.SetEnabled(p, !p.IsEnabled); Navigate("Add-ons"); } }));
         buttons.Children.Add(ActionButton("Delete", (_, _) => { if (grid.SelectedItem is PluginRecord p && Confirm($"Delete {noun} '{p.Name}'?")) { _backend.Plugins.Delete(p); Navigate("Add-ons"); } }, "DangerButton"));
-        buttons.Children.Add(ActionButton("Open Folder", (_, _) => { Directory.CreateDirectory(_backend.Plugins.GetPluginFolder(profile)); OpenFolder(_backend.Plugins.GetPluginFolder(profile)); }));
+        buttons.Children.Add(ActionButton("Open Folder", (_, _) => { Directory.CreateDirectory(_backend.Plugins.GetPluginFolder(profile, kind)); OpenFolder(_backend.Plugins.GetPluginFolder(profile, kind)); }));
         installed.Children.Add(buttons);
         installed.Children.Add(Muted($"Changes take effect the next time the server starts."));
         root.Children.Add(installedCard);
@@ -1213,7 +1228,7 @@ public partial class PrototypeWindow : Window
             try
             {
                 searchButton.IsEnabled = false; status.Text = "Searching Modrinth…";
-                var found = await _backend.SearchAddonsAsync(query.Text.Trim());
+                var found = await _backend.SearchAddonsAsync(query.Text.Trim(), addonKind: kind);
                 results.ItemsSource = found;
                 status.Text = found.Count == 0 ? $"No compatible {nouns} found." : $"{found.Count} result(s). Select one and press Install.";
             }
@@ -1226,7 +1241,7 @@ public partial class PrototypeWindow : Window
         var install = ActionButton($"Install Selected {char.ToUpper(noun[0]) + noun[1..]}", async (_, _) =>
         {
             if (results.SelectedItem is not PluginCatalogItem item) { status.Text = $"Select a {noun} in the results first."; return; }
-            await InstallAddonAsync(() => _backend.InstallAddonAsync(item), item.Name);
+            await InstallAddonAsync(() => _backend.InstallAddonAsync(item, addonKind: kind), item.Name);
         }, "GreenActionButton");
         install.Margin = new Thickness(0, 8, 6, 0);
         browse.Children.Add(install);
@@ -1366,7 +1381,7 @@ public partial class PrototypeWindow : Window
         metrics.Children.Add(Metric("cpu", "CPU", _backend.IsRunning ? $"{_lastCpuPercent:N1}%" : "—", "Managed process", _lastCpuPercent));
         metrics.Children.Add(Metric("memory", "WORKING SET", _backend.IsRunning ? $"{memory:N0} MB" : "—", "Java memory in RAM", 0));
         metrics.Children.Add(Metric("clock", "UPTIME", _backend.IsRunning ? FormatDuration(_backend.Uptime) : "—", _backend.IsRecoveredProcess ? "Recovered" : "Managed", _backend.IsRunning ? 100 : 0));
-        metrics.Children.Add(Metric("plugins_nav", "PLUGINS", _backend.SelectedServer is null ? "—" : Safe(() => _backend.Plugins.List(_backend.SelectedServer).Count, 0).ToString(), _backend.SelectedServer?.Type ?? "", 0));
+        metrics.Children.Add(Metric("plugins_nav", "PLUGINS", _backend.SelectedServer is null ? "—" : Safe(() => _backend.Plugins.ListAll(_backend.SelectedServer).Count, 0).ToString(), _backend.SelectedServer?.Type ?? "", 0));
         root.Children.Add(metrics);
         var info = Card(); info.Padding = new Thickness(14); info.Margin = new Thickness(0, 8, 0, 0); info.Child = new TextBlock { Text = "MystTiq reports process CPU, working set, uptime, and local configuration. Authoritative TPS/MSPT requires server-side telemetry such as Spark or Paper timings; MystTiq does not invent those values.", TextWrapping = TextWrapping.Wrap }; root.Children.Add(info);
         return root;
@@ -1432,7 +1447,7 @@ public partial class PrototypeWindow : Window
         var card = Card(); card.Padding = new Thickness(16); var stack = new StackPanel(); stack.Children.Add(TitleRow("settings_nav", "Server Profile"));
         var name = new TextBox { Text = profile.Name, Margin = new Thickness(0, 3, 0, 8) }; var memory = new TextBox { Text = profile.MemoryGb.ToString(), Margin = new Thickness(0, 3, 0, 8) }; var java = new TextBox { Text = profile.JavaPath, Margin = new Thickness(0, 3, 0, 8) }; var jar = new TextBox { Text = profile.Jar, Margin = new Thickness(0, 3, 0, 8) };
         // Type and version drive add-on compatibility and the Java check; imported servers only have a guess.
-        var serverType = new ComboBox { IsEditable = true, ItemsSource = VersionManager.SupportedServerTypes, Text = profile.Type, Margin = new Thickness(0, 3, 0, 8) };
+        var serverType = new ComboBox { IsEditable = true, ItemsSource = VersionManager.SupportedServerTypes.Concat(AddonKinds.HybridTypes).ToList(), Text = profile.Type, Margin = new Thickness(0, 3, 0, 8) };
         var mcVersion = new TextBox { Text = profile.Version.Equals("Detected", StringComparison.OrdinalIgnoreCase) ? string.Empty : profile.Version, Margin = new Thickness(0, 3, 0, 8), ToolTip = "The Minecraft version this server runs, e.g. 1.21.4" };
         stack.Children.Add(new TextBlock { Text = "Name" }); stack.Children.Add(name);
         stack.Children.Add(new TextBlock { Text = "Server type" }); stack.Children.Add(serverType);
