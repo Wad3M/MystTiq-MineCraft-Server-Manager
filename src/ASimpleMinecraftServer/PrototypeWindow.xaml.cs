@@ -12,6 +12,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -84,7 +85,6 @@ public partial class PrototypeWindow : Window
     private TimeSpan _lastCpuTime;
     private double _lastCpuPercent;
     private TextBox? _consoleOutputBox;
-    private ListBox? _playersList;
     private DateTimeOffset _lastMaintenanceCheck = DateTimeOffset.MinValue;
     private bool _maintenanceBusy;
 
@@ -422,7 +422,7 @@ public partial class PrototypeWindow : Window
                     ("Worlds", BuildWorldsPage),
                     ("Pre-generate", BuildPregenPage)),
                 "Players" => Tabs("Players",
-                    ("Online", BuildPlayersPage),
+                    ("Players", BuildPlayersPage),
                     ("Inventories", BuildInventoriesPage),
                     ("Whitelist", () => BuildPlayerListPage(PlayerListFiles.Whitelist)),
                     ("Operators", () => BuildPlayerListPage(PlayerListFiles.Ops))),
@@ -471,6 +471,7 @@ public partial class PrototypeWindow : Window
         summaryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var summaryText = new StackPanel();
         summaryText.Children.Add(new TextBlock { Text = _backend.SelectedServer?.Name ?? "No server selected", FontSize = 24, FontWeight = FontWeights.SemiBold });
+        if (_backend.SelectedServer is { } motdServer) summaryText.Children.Add(BuildMotdLine(motdServer));
         summaryText.Children.Add(new TextBlock { Text = SelectedServerSummary(), Foreground = (Brush)FindResource("MutedTextBrush"), Margin = new Thickness(0, 4, 0, 0) });
         summaryGrid.Children.Add(summaryText);
         var state = new TextBlock { Text = RunningStateText(), FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("AccentBrightBrush"), VerticalAlignment = VerticalAlignment.Center };
@@ -491,50 +492,217 @@ public partial class PrototypeWindow : Window
         root.Children.Add(metrics);
 
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var logCard = Card(); logCard.Padding = new Thickness(12); logCard.Margin = new Thickness(0, 0, 8, 0);
-        var logStack = new StackPanel(); logStack.Children.Add(TitleRow("log", "Recent Console"));
-        foreach (var line in _backend.ConsoleSnapshot().TakeLast(9)) logStack.Children.Add(new TextBlock { Text = line, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) });
-        if (_backend.ConsoleSnapshot().Count == 0) logStack.Children.Add(Muted("No server output yet."));
-        logCard.Child = logStack; grid.Children.Add(logCard);
+        grid.Children.Add(BuildDashboardConsoleCard());
 
-        var infoCard = Card(); infoCard.Padding = new Thickness(12); infoCard.Margin = new Thickness(0, 0, 8, 0);
+        var side = new StackPanel();
+        var infoCard = Card(); infoCard.Padding = new Thickness(12); infoCard.Margin = new Thickness(0, 0, 0, 8);
         var info = new StackPanel(); info.Children.Add(TitleRow("serverinfo", "Server Information"));
         if (_backend.SelectedServer is { } p)
         {
-            info.Children.Add(InfoLine("Server", p.Name));
             info.Children.Add(InfoLine("Type", p.Type));
             info.Children.Add(InfoLine("Version", string.IsNullOrWhiteSpace(p.Version) ? "Unknown" : p.Version));
             info.Children.Add(InfoLine("Port", p.Port.ToString()));
             info.Children.Add(InfoLine("Memory", $"{p.MemoryGb} GB"));
+            info.Children.Add(InfoLine("Worlds", Safe(() => _backend.Worlds.Scan(p).Count, 0).ToString()));
+            info.Children.Add(InfoLine("Add-ons", Safe(() => _backend.Plugins.ListAll(p).Count, 0).ToString()));
             info.Children.Add(InfoLine("Folder", p.Folder));
-            info.Children.Add(InfoLine("JAR", p.Jar));
         }
         else info.Children.Add(Muted("Select or create a server profile."));
-        infoCard.Child = info; Grid.SetColumn(infoCard, 1); grid.Children.Add(infoCard);
-
-        var protectionCard = Card(); protectionCard.Padding = new Thickness(12);
-        var protection = new StackPanel(); protection.Children.Add(TitleRow("backup", "Protection & Content"));
-        if (_backend.SelectedServer is { } selected)
-        {
-            var backups = Safe(() => _backend.Backups.List(selected).Count, 0);
-            var worlds = Safe(() => _backend.Worlds.Scan(selected).Count, 0);
-            var plugins = Safe(() => _backend.Plugins.ListAll(selected).Count, 0);
-            protection.Children.Add(InfoLine("Backups", backups.ToString()));
-            protection.Children.Add(InfoLine("Worlds", worlds.ToString()));
-            protection.Children.Add(InfoLine("Add-ons", plugins.ToString()));
-            protection.Children.Add(InfoLine("Auto backup", selected.AutomaticBackupsEnabled ? "Enabled" : "Disabled"));
-        }
-        else protection.Children.Add(Muted("No server selected."));
-        protectionCard.Child = protection; Grid.SetColumn(protectionCard, 2); grid.Children.Add(protectionCard);
+        infoCard.Child = info; side.Children.Add(infoCard);
+        if (_backend.SelectedServer is { } backupServer) side.Children.Add(BuildBackupsCard(backupServer));
+        Grid.SetColumn(side, 1); grid.Children.Add(side);
         root.Children.Add(grid);
+
         if (_backend.SelectedServer is { } connectTo) root.Children.Add(BuildConnectCard(connectTo));
         root.Children.Add(BuildAllServersCard());
         return root;
     }
+
+    /// <summary>The server-list message, shown in its colours, with a button to change it.</summary>
+    private UIElement BuildMotdLine(ServerProfile profile)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+        var motd = Safe(() => Motd.Read(profile.Folder), "A Minecraft Server");
+        var text = new TextBlock { FontSize = 14, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Message of the day: what players see under the server name in their server list" };
+        foreach (var segment in Motd.Format(motd))
+        {
+            var run = new Run(segment.Text);
+            if (segment.Colour is { } colour) run.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colour));
+            if (segment.Bold) run.FontWeight = FontWeights.Bold;
+            if (segment.Italic) run.FontStyle = FontStyles.Italic;
+            if (segment.Underline || segment.Strikethrough)
+                run.TextDecorations = segment.Underline && segment.Strikethrough ? new TextDecorationCollection(TextDecorations.Underline.Concat(TextDecorations.Strikethrough)) : segment.Underline ? TextDecorations.Underline : TextDecorations.Strikethrough;
+            text.Inlines.Add(run);
+        }
+        if (text.Inlines.Count == 0) text.Inlines.Add(new Run("(no message)") { Foreground = (Brush)FindResource("MutedTextBrush") });
+        row.Children.Add(text);
+        var edit = ActionButton("Edit MOTD", (_, _) => EditMotd(profile));
+        edit.Margin = new Thickness(10, 0, 0, 0);
+        row.Children.Add(edit);
+        return row;
+    }
+
+    private void EditMotd(ServerProfile profile)
+    {
+        try
+        {
+            var current = Motd.ToEditable(Motd.Read(profile.Folder));
+            var entered = Prompt("Message of the Day",
+                "What players see under the server name in their server list.\nColours and styles: &a green, &b aqua, &c red, &e yellow, &6 gold, &f white, &l bold, &o italic, &r reset.",
+                current);
+            if (entered is null || entered == current) return;
+            var motd = Motd.FromEditable(entered.Trim());
+            Motd.Write(profile.Folder, motd);
+            var length = Motd.Plain(motd).Length;
+            PrototypeStatus.Text = (_backend!.IsServerRunning(profile) ? "MOTD saved. It shows after the server restarts." : "MOTD saved.")
+                + (length > Motd.MaxLength ? $" It's {length} characters, so the end may be cut off in the server list." : string.Empty);
+            RebuildDashboard();
+        }
+        catch (Exception ex) { ShowError("Could not change the MOTD", ex); }
+    }
+
+    // Kept between dashboard redraws (once a second) so scrolling, selection and typing survive them.
+    private TextBox? _dashConsole;
+    private TextBox? _dashCommand;
+    private ServerProfile? _dashConsoleFor;
+    private int _dashConsoleAppended;
+
+    private UIElement BuildDashboardConsoleCard()
+    {
+        var card = Card(); card.Padding = new Thickness(12); card.Margin = new Thickness(0, 0, 8, 0);
+        var layout = new DockPanel();
+        var title = TitleRow("log", "Console"); DockPanel.SetDock(title, Dock.Top); layout.Children.Add(title);
+
+        if (_dashConsole is null || !ReferenceEquals(_dashConsoleFor, _backend!.SelectedServer) || _dashConsoleAppended > 1500)
+        {
+            _dashConsoleFor = _backend!.SelectedServer;
+            _dashConsoleAppended = 0;
+            _dashConsole = new TextBox
+            {
+                Text = string.Join(Environment.NewLine, _backend.ConsoleSnapshot().TakeLast(300)),
+                IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                FontFamily = new FontFamily("Consolas"), FontSize = 11, Height = 360, Margin = new Thickness(0, 6, 0, 0)
+            };
+            var box = _dashConsole;
+            // Only the first time: it's re-attached every redraw and mustn't jump back to the end.
+            RoutedEventHandler? first = null;
+            first = (_, _) => { box.Loaded -= first; box.ScrollToEnd(); };
+            box.Loaded += first;
+        }
+        if (_dashCommand is null)
+        {
+            _dashCommand = new TextBox { MinHeight = 30, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Type a server command (no /), e.g. say Hello, time set day, whitelist add Name. Enter sends it." };
+            var commandBox = _dashCommand;
+            commandBox.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { SendConsoleCommand(commandBox); e.Handled = true; } };
+        }
+
+        var commandRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+        commandRow.ColumnDefinitions.Add(new ColumnDefinition());
+        commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var canSend = _backend.CanSendCommands;
+        _dashCommand.IsEnabled = canSend;
+        commandRow.Children.Add(Detach(_dashCommand));
+        var send = ActionButton("Send", (_, _) => SendConsoleCommand(_dashCommand!), "GreenActionButton");
+        send.IsEnabled = canSend;
+        Grid.SetColumn(send, 1); commandRow.Children.Add(send);
+        DockPanel.SetDock(commandRow, Dock.Bottom); layout.Children.Add(commandRow);
+        if (!canSend)
+        {
+            var hint = Muted(_backend.IsRunning ? "This server was started outside MystTiq, so commands can't be sent to it." : "Start the server to send commands.");
+            hint.Margin = new Thickness(0, 4, 0, 0);
+            DockPanel.SetDock(hint, Dock.Bottom); layout.Children.Add(hint);
+        }
+        layout.Children.Add(Detach(_dashConsole));
+        card.Child = layout;
+        return card;
+    }
+
+    /// <summary>Takes a kept control out of the previous redraw so it can be placed in the new one.</summary>
+    private static T Detach<T>(T element) where T : FrameworkElement
+    {
+        switch (element.Parent)
+        {
+            case Panel panel: panel.Children.Remove(element); break;
+            case Decorator decorator: decorator.Child = null; break;
+            case ContentControl content: content.Content = null; break;
+        }
+        return element;
+    }
+
+    /// <summary>Redraws the dashboard, keeping the cursor in the command box if you were typing.</summary>
+    private void RebuildDashboard()
+    {
+        if (_currentPage != "Dashboard") return;
+        var typing = _dashCommand?.IsKeyboardFocusWithin == true;
+        var caret = _dashCommand?.CaretIndex ?? 0;
+        PageContent.Content = BuildDashboard();
+        if (typing && _dashCommand is { IsEnabled: true } box)
+        {
+            PageContent.UpdateLayout();
+            box.Focus();
+            box.CaretIndex = Math.Min(caret, box.Text.Length);
+        }
+    }
+
+    /// <summary>Automatic backups for the selected server: an on/off switch, when they last ran, and Back Up Now.</summary>
+    private UIElement BuildBackupsCard(ServerProfile profile)
+    {
+        var card = Card(); card.Padding = new Thickness(12);
+        var stack = new StackPanel(); card.Child = stack;
+        stack.Children.Add(TitleRow("backup", "Backups"));
+
+        var toggle = new CheckBox
+        {
+            Content = profile.AutomaticBackupsEnabled ? $"Automatic backups ON (every {FormatMinutes(profile.BackupIntervalMinutes)})" : "Automatic backups OFF",
+            IsChecked = profile.AutomaticBackupsEnabled, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 6),
+            ToolTip = "Backs up the whole server folder on a timer, even while it's running (saving is paused for a moment). Interval and how many to keep: Backups page."
+        };
+        toggle.Foreground = profile.AutomaticBackupsEnabled ? (Brush)FindResource("AccentBrightBrush") : (Brush)FindResource("MutedTextBrush");
+        toggle.Click += (_, _) =>
+        {
+            profile.AutomaticBackupsEnabled = toggle.IsChecked == true;
+            _backend!.SaveProfiles();
+            PrototypeStatus.Text = profile.AutomaticBackupsEnabled ? $"Automatic backups turned on for {profile.Name}." : $"Automatic backups turned off for {profile.Name}.";
+            RebuildDashboard();
+        };
+        stack.Children.Add(toggle);
+
+        var backups = Safe(() => _backend!.Backups.List(profile), (IReadOnlyList<BackupRecord>)[]);
+        var latest = backups.MaxBy(b => b.CreatedAt);
+        stack.Children.Add(InfoLine("Last backup", latest is null ? "Never" : $"{latest.CreatedText} ({latest.Type})"));
+        if (profile.AutomaticBackupsEnabled)
+        {
+            var due = (profile.LastAutomaticBackupAt ?? DateTimeOffset.Now) + TimeSpan.FromMinutes(Math.Max(5, profile.BackupIntervalMinutes));
+            stack.Children.Add(InfoLine("Next automatic", due <= DateTimeOffset.Now ? "Within a minute" : due.LocalDateTime.ToString("HH:mm")));
+        }
+        stack.Children.Add(InfoLine("Kept", $"{backups.Count} backup{(backups.Count == 1 ? "" : "s")}, {profile.BackupRetentionCount} automatic at most"));
+
+        var buttons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var now = ActionButton(_dashBackupRunning ? "Backing up…" : "Back Up Now", async (_, _) =>
+        {
+            if (_dashBackupRunning) return;
+            _dashBackupRunning = true; RebuildDashboard();
+            try { var made = await _backend!.CreateBackupAsync(); PrototypeStatus.Text = $"Backup saved: {made.Name}"; }
+            catch (Exception ex) { ShowError("Backup failed", ex); }
+            finally { _dashBackupRunning = false; RebuildDashboard(); }
+        }, "GreenActionButton");
+        now.IsEnabled = !_dashBackupRunning;
+        buttons.Children.Add(now);
+        buttons.Children.Add(ActionButton("Backups…", (_, _) => Navigate("Auto Backups")));
+        stack.Children.Add(buttons);
+        return card;
+    }
+
+    private bool _dashBackupRunning;
+
+    private static string FormatMinutes(int minutes) =>
+        minutes % 1440 == 0 ? $"{minutes / 1440} day{(minutes == 1440 ? "" : "s")}"
+        : minutes % 60 == 0 ? $"{minutes / 60} hour{(minutes == 60 ? "" : "s")}"
+        : $"{minutes} min";
 
     /// <summary>
     /// The addresses players type into Minecraft to join the selected server: this PC,
@@ -551,29 +719,32 @@ public partial class PrototypeWindow : Window
         var port = profile.Port;
         var lan = _lanAddresses.FirstOrDefault();
 
-        var card = Card(); card.Padding = new Thickness(12); card.Margin = new Thickness(0, 8, 0, 0);
+        // Compact: smaller text and tighter rows than the other cards.
+        var card = Card(); card.Padding = new Thickness(10, 6, 10, 6); card.Margin = new Thickness(0, 8, 0, 0);
+        TextElement.SetFontSize(card, 10.5);
         var stack = new StackPanel(); card.Child = stack;
         stack.Children.Add(TitleRow("network", $"How to Connect to {profile.Name}"));
 
         var rows = new Grid();
-        rows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
+        rows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(135) });
         rows.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         rows.ColumnDefinitions.Add(new ColumnDefinition());
         void AddRow(string label, string? address, UIElement? action, string note)
         {
             var row = rows.RowDefinitions.Count;
             rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var name = new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 8, 4) };
+            var name = new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 6, 1) };
             Grid.SetRow(name, row); rows.Children.Add(name);
             var value = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (address is not null)
             {
-                value.Children.Add(new TextBox { Text = address, IsReadOnly = true, FontFamily = new FontFamily("Consolas"), MinWidth = 190, Margin = new Thickness(0, 2, 6, 2), VerticalContentAlignment = VerticalAlignment.Center });
-                value.Children.Add(ActionButton("Copy", (_, _) => { try { Clipboard.SetText(address); PrototypeStatus.Text = $"Copied {address}"; } catch { } }));
+                value.Children.Add(new TextBox { Text = address, IsReadOnly = true, FontFamily = new FontFamily("Consolas"), FontSize = 10.5, MinWidth = 150, Padding = new Thickness(2, 0, 2, 0), Margin = new Thickness(0, 1, 4, 1), VerticalContentAlignment = VerticalAlignment.Center });
+                value.Children.Add(Compact(ActionButton("Copy", (_, _) => { try { Clipboard.SetText(address); PrototypeStatus.Text = $"Copied {address}"; } catch { } })));
             }
+            if (action is Button button) Compact(button);
             if (action is not null) value.Children.Add(action);
             Grid.SetRow(value, row); Grid.SetColumn(value, 1); rows.Children.Add(value);
-            var hint = Muted(note); hint.VerticalAlignment = VerticalAlignment.Center; hint.Margin = new Thickness(10, 0, 0, 0);
+            var hint = Muted(note); hint.VerticalAlignment = VerticalAlignment.Center; hint.Margin = new Thickness(8, 0, 0, 0);
             Grid.SetRow(hint, row); Grid.SetColumn(hint, 2); rows.Children.Add(hint);
         }
 
@@ -616,16 +787,13 @@ public partial class PrototypeWindow : Window
             $"Free tunnel service: install its app, add a \"Minecraft Java\" tunnel to local port {port}, and share the address it gives you.");
         stack.Children.Add(rows);
 
-        var tip = Muted($"In Minecraft: Multiplayer → Add Server, then paste the address. Port {port} must be different for every server you run at the same time. Windows Firewall may ask to allow Java the first time a server starts; allow it on private networks.");
-        tip.Margin = new Thickness(0, 8, 0, 0);
+        var tip = Muted($"In Minecraft: Multiplayer → Add Server, then paste the address. Each server running at the same time needs its own port. If Windows Firewall asks about Java, allow it on private networks.");
+        tip.Margin = new Thickness(0, 4, 0, 0);
         stack.Children.Add(tip);
         return card;
     }
 
-    private void RefreshDashboard()
-    {
-        if (_currentPage == "Dashboard") PageContent.Content = BuildDashboard();
-    }
+    private void RefreshDashboard() => RebuildDashboard();
 
     /// <summary>Every server profile with its port and state, and a Start/Stop button for each.</summary>
     private UIElement BuildAllServersCard()
@@ -638,15 +806,21 @@ public partial class PrototypeWindow : Window
             card.Child = stack; return card;
         }
 
+        var stripe = new SolidColorBrush(Color.FromArgb(0x26, 0x80, 0x80, 0x80));
+        var index = 0;
         foreach (var profile in _backend.Servers)
         {
             var running = _backend.IsServerRunning(profile);
-            var row = new Grid { Margin = new Thickness(0, 4, 0, 0) };
+            var rowBorder = new Border { Background = index++ % 2 == 0 ? stripe : Brushes.Transparent, CornerRadius = new CornerRadius(3), Padding = new Thickness(8, 5, 4, 0), Margin = new Thickness(0, 2, 0, 0) };
+            var row = new Grid();
+            rowBorder.Child = row;
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var name = new TextBlock { Text = (ReferenceEquals(profile, _backend.SelectedServer) ? "▶ " : string.Empty) + profile.Name, FontWeight = FontWeights.SemiBold };
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 5) };
+            var name = new TextBlock { FontWeight = FontWeights.SemiBold };
+            name.Inlines.Add(new System.Windows.Documents.Run("● ") { Foreground = new SolidColorBrush(running ? Color.FromRgb(0x4C, 0xC9, 0x4C) : profile.RuntimeState == "Failed" ? Color.FromRgb(0xE0, 0x55, 0x55) : Color.FromRgb(0x8A, 0x8A, 0x8A)) });
+            name.Inlines.Add(new System.Windows.Documents.Run((ReferenceEquals(profile, _backend.SelectedServer) ? "▶ " : string.Empty) + profile.Name));
             text.Children.Add(name);
             text.Children.Add(Muted($"{profile.Type} {profile.Version}   •   Port {profile.Port}   •   {profile.MemoryGb} GB   •   {(running || _backend.IsRestartPending(profile) || profile.RuntimeState == "Failed" ? profile.RuntimeState : Directory.Exists(profile.Folder) ? "Stopped" : "Folder missing (drive disconnected?)")}"));
             row.Children.Add(text);
@@ -658,14 +832,14 @@ public partial class PrototypeWindow : Window
             if (_backend.IsRestartPending(profile))
                 buttons.Children.Add(ActionButton("Cancel restart", async (_, _) => await RunServerAction("Cancel restart", target, b => b.StopGracefullyAsync(target, TimeSpan.FromSeconds(1)))));
             else buttons.Children.Add(running
-                ? ActionButton("Stop", async (_, _) => await RunServerAction("Stop", target, async b =>
+                ? ActionButton("■ Stop", async (_, _) => await RunServerAction("Stop", target, async b =>
                     {
                         if (!await b.StopGracefullyAsync(target, TimeSpan.FromSeconds(20)))
                             MessageBox.Show($"{target.Name} did not stop within 20 seconds. Select it and use Kill only if you are certain it is stuck.", "Stop timeout", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }))
-                : ActionButton("Start", async (_, _) => { if (await ConfirmJavaAsync(target)) await RunServerAction("Start", target, b => b.StartAsync(target)); }));
+                    }), "DangerButton")
+                : ActionButton("▶ Start", async (_, _) => { if (await ConfirmJavaAsync(target)) await RunServerAction("Start", target, b => b.StartAsync(target)); }, "GreenActionButton"));
             Grid.SetColumn(buttons, 1); row.Children.Add(buttons);
-            stack.Children.Add(row);
+            stack.Children.Add(rowBorder);
         }
         card.Child = stack; return card;
     }
@@ -744,7 +918,7 @@ public partial class PrototypeWindow : Window
         try { await work(_backend); }
         catch (Exception ex) { ShowError($"{action} {profile.Name} failed", ex); }
         RefreshShellStatus();
-        if (_currentPage == "Dashboard") PageContent.Content = BuildDashboard();
+        RebuildDashboard();
     }
 
     private UIElement BuildCreateServerPage()
@@ -1066,19 +1240,79 @@ public partial class PrototypeWindow : Window
 
     private UIElement BuildPlayersPage()
     {
-        if (_backend is null) return MessagePage("Players", "Backend is not initialized.");
+        if (!TrySelected(out var profile, out var unavailable)) return unavailable;
         var stack = new StackPanel();
-        var info = Card(); info.Padding = new Thickness(12); info.Margin = new Thickness(0, 0, 0, 8); info.Child = new TextBlock { Text = _backend.IsRecoveredProcess ? "Recovered server: player commands are unavailable until MystTiq launches the server itself." : "Live player list. Refresh sends Minecraft's list command.", TextWrapping = TextWrapping.Wrap }; stack.Children.Add(info);
-        _playersList = new ListBox { ItemsSource = _backend.OnlinePlayers.ToList(), MinHeight = 300 };
-        stack.Children.Add(_playersList);
+        var card = Card(); card.Padding = new Thickness(12);
+        var inner = new StackPanel(); card.Child = inner;
+        inner.Children.Add(TitleRow("players", "Players"));
+        var canSend = _backend!.CanSendCommands;
+        inner.Children.Add(Muted(canSend
+            ? "Everyone who has joined this server. Who's online updates live; last seen is when the server last saved the player."
+            : _backend.IsRecoveredProcess
+                ? "Everyone who has joined this server. This server was started outside MystTiq, so the buttons can't send commands to it."
+                : "Everyone who has joined this server. Start it to kick, ban or make players admins; the whitelist and operators can also be changed while it's stopped on their own tabs."));
+
+        _playersGrid = new DataGrid { AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, SelectionMode = DataGridSelectionMode.Single, MinHeight = 300, MaxHeight = 560, Margin = new Thickness(0, 8, 0, 0), AlternationCount = 2 };
+        _playersGrid.SetResourceReference(DataGrid.AlternatingRowBackgroundProperty, "HeaderBrush");
+        var status = new DataGridTemplateColumn { Header = "Status", Width = new DataGridLength(110) };
+        var statusCell = new FrameworkElementFactory(typeof(TextBlock));
+        statusCell.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(KnownPlayer.Status)) { Converter = new StatusDotConverter() });
+        statusCell.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding(nameof(KnownPlayer.Status)) { Converter = new StatusBrushConverter() });
+        statusCell.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        statusCell.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+        status.CellTemplate = new DataTemplate { VisualTree = statusCell };
+        _playersGrid.Columns.Add(new DataGridTextColumn { Header = "Player", Binding = new System.Windows.Data.Binding(nameof(KnownPlayer.Name)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+        _playersGrid.Columns.Add(status);
+        _playersGrid.Columns.Add(new DataGridTextColumn { Header = "Last seen", Binding = new System.Windows.Data.Binding(nameof(KnownPlayer.LastSeenText)), Width = new DataGridLength(130) });
+        _playersGrid.Columns.Add(new DataGridTextColumn { Header = "Roles", Binding = new System.Windows.Data.Binding(nameof(KnownPlayer.Roles)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+        _playersFor = profile;
+        RefreshPlayersList();
+        inner.Children.Add(_playersGrid);
+
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        buttons.Children.Add(ActionButton("Refresh", (_, _) => _backend.RequestPlayers()));
-        buttons.Children.Add(ActionButton("Make Admin", (_, _) => PlayerCommand("op")));
-        buttons.Children.Add(ActionButton("Kick", (_, _) => PlayerCommand("kick"), "WarningButton"));
-        buttons.Children.Add(ActionButton("Ban", (_, _) => PlayerCommand("ban"), "DangerButton"));
-        stack.Children.Add(buttons);
-        _backend.RequestPlayers();
+        buttons.Children.Add(ActionButton("Refresh", (_, _) => { if (_backend.CanSendCommands) _backend.RequestPlayers(); RefreshPlayersList(); }));
+        Button Command(string text, string command, string style = "SmallButton") { var b = ActionButton(text, (_, _) => PlayerCommand(command), style); b.IsEnabled = canSend; return b; }
+        buttons.Children.Add(Command("Make Admin", "op"));
+        buttons.Children.Add(Command("Remove Admin", "deop"));
+        buttons.Children.Add(Command("Kick", "kick", "WarningButton"));
+        buttons.Children.Add(Command("Ban", "ban", "DangerButton"));
+        buttons.Children.Add(Command("Unban", "pardon"));
+        buttons.Children.Add(ActionButton("Inventory…", (_, _) => Navigate("Inventories")));
+        inner.Children.Add(buttons);
+        stack.Children.Add(card);
+        if (canSend) _backend.RequestPlayers();
         return stack;
+    }
+
+    private DataGrid? _playersGrid;
+    private ServerProfile? _playersFor;
+
+    /// <summary>Reloads the players list, keeping the selected player selected.</summary>
+    private void RefreshPlayersList()
+    {
+        if (_playersGrid is null || _backend is null || _playersFor is null || !ReferenceEquals(_playersFor, _backend.SelectedServer)) return;
+        var selected = (_playersGrid.SelectedItem as KnownPlayer)?.Name;
+        var folder = _playersFor.Folder;
+        var players = Safe(() => KnownPlayers.Read(folder, _backend.OnlinePlayers), (IReadOnlyList<KnownPlayer>)[]);
+        _playersGrid.ItemsSource = players;
+        if (selected is not null) _playersGrid.SelectedItem = players.FirstOrDefault(p => p.Name.Equals(selected, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class StatusDotConverter : System.Windows.Data.IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) => $"● {value}";
+        public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) => System.Windows.Data.Binding.DoNothing;
+    }
+
+    private sealed class StatusBrushConverter : System.Windows.Data.IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) => value switch
+        {
+            "Online" => new SolidColorBrush(Color.FromRgb(0x4C, 0xC9, 0x4C)),
+            "Banned" => new SolidColorBrush(Color.FromRgb(0xE0, 0x55, 0x55)),
+            _ => new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0x9A)),
+        };
+        public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) => System.Windows.Data.Binding.DoNothing;
     }
 
     /// <summary>
@@ -2032,7 +2266,7 @@ public partial class PrototypeWindow : Window
         catch (TimeoutException ex) { MessageBox.Show(ex.Message, action, MessageBoxButton.OK, MessageBoxImage.Warning); }
         catch (Exception ex) { ShowError($"{action} failed", ex); }
         RefreshShellStatus();
-        if (_currentPage == "Dashboard") PageContent.Content = BuildDashboard();
+        RebuildDashboard();
     }
 
     private void ServerPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2051,7 +2285,7 @@ public partial class PrototypeWindow : Window
     private void Backend_StateChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
     {
         RefreshShellStatus();
-        if (_currentPage == "Dashboard") PageContent.Content = BuildDashboard();
+        RebuildDashboard();
     });
 
     private void Backend_ConsoleLineReceived(object? sender, string line) => Dispatcher.BeginInvoke(() =>
@@ -2061,12 +2295,20 @@ public partial class PrototypeWindow : Window
             _consoleOutputBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}");
             _consoleOutputBox.ScrollToEnd();
         }
+        if (_dashConsole is not null && ReferenceEquals(_dashConsoleFor, _backend?.SelectedServer))
+        {
+            // Follow new output only when already at the bottom, so reading back isn't interrupted.
+            var atEnd = _dashConsole.VerticalOffset + _dashConsole.ViewportHeight >= _dashConsole.ExtentHeight - 2;
+            _dashConsole.AppendText($"{Environment.NewLine}[{DateTime.Now:HH:mm:ss}] {line}");
+            _dashConsoleAppended++;
+            if (atEnd) _dashConsole.ScrollToEnd();
+        }
     });
 
     private void Backend_PlayersChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
     {
-        if (_playersList is not null) _playersList.ItemsSource = _backend?.OnlinePlayers.ToList() ?? new List<string>();
-        if (_currentPage == "Dashboard") PageContent.Content = BuildDashboard();
+        RefreshPlayersList();
+        RebuildDashboard();
     });
 
     private async void StatusTimer_Tick(object? sender, EventArgs e)
@@ -2078,7 +2320,7 @@ public partial class PrototypeWindow : Window
         // Rebuilding the page replaces its buttons; skip a tick while a click is in progress
         // so the press and release land on the same button.
         var clicking = System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed;
-        if (!clicking && _currentPage == "Dashboard") PageContent.Content = BuildDashboard();
+        if (!clicking && _currentPage == "Dashboard") RebuildDashboard();
         else if (!clicking && _activeTab == "Performance" && _activeTabItem is not null) _activeTabItem.Content = BuildPerformancePage();
 
         if (!_maintenanceBusy && _backend is not null && DateTimeOffset.Now - _lastMaintenanceCheck >= TimeSpan.FromMinutes(1))
@@ -2157,6 +2399,8 @@ public partial class PrototypeWindow : Window
         worldFolder = primary.FolderPath; return true;
     }
 
+    private void AddExistingServer_Click(object sender, RoutedEventArgs e) => ImportExistingServer();
+
     private void ImportExistingServer()
     {
         if (_backend is null) return;
@@ -2174,7 +2418,7 @@ public partial class PrototypeWindow : Window
 
     private void PlayerCommand(string command)
     {
-        if (_backend is null || _playersList?.SelectedItem is not string player) { MessageBox.Show("Select a player first."); return; }
+        if (_backend is null || (_playersGrid?.SelectedItem as KnownPlayer)?.Name is not { } player) { MessageBox.Show("Select a player first."); return; }
         try
         {
             if (command is "kick" or "ban" && !Confirm($"{command.ToUpperInvariant()} {player}?")) return;
@@ -2264,6 +2508,9 @@ public partial class PrototypeWindow : Window
     private TextBlock Muted(string text) { var t = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }; t.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush"); return t; }
     private Border Card() => new() { Style = (Style)FindResource("Card") };
 
+    /// <summary>A smaller button for the compact connect card.</summary>
+    private static Button Compact(Button button) { button.FontSize = 10.5; button.Padding = new Thickness(6, 1, 6, 1); button.MinHeight = 0; button.Margin = new Thickness(0, 1, 4, 1); return button; }
+
     private FrameworkElement CreateIcon(string name, double size, Thickness? margin = null)
     {
         var icon = new Image { Source = IconSource(name), Width = size + 4, Height = size + 4, Margin = margin ?? new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true, UseLayoutRounding = true };
@@ -2332,8 +2579,8 @@ public partial class PrototypeWindow : Window
 
     private string? Prompt(string title, string label, string initial)
     {
-        var window = new Window { Title = title, Owner = this, Width = 430, Height = 180, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("AppBackground"), Foreground = (Brush)FindResource("TextBrush") };
-        var root = new StackPanel { Margin = new Thickness(16) }; root.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 8) }); var box = new TextBox { Text = initial }; root.Children.Add(box); var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) }; var ok = new Button { Content = "OK", Width = 80, Margin = new Thickness(0, 0, 6, 0), IsDefault = true }; var cancel = new Button { Content = "Cancel", Width = 80, IsCancel = true }; string? result = null; ok.Click += (_, _) => { result = box.Text; window.DialogResult = true; }; buttons.Children.Add(ok); buttons.Children.Add(cancel); root.Children.Add(buttons); window.Content = root; window.ShowDialog(); return result;
+        var window = new Window { Title = title, Owner = this, Width = 460, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("AppBackground"), Foreground = (Brush)FindResource("TextBrush") };
+        var root = new StackPanel { Margin = new Thickness(16) }; root.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) }); var box = new TextBox { Text = initial }; root.Children.Add(box); var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) }; var ok = new Button { Content = "OK", Width = 80, Margin = new Thickness(0, 0, 6, 0), IsDefault = true }; var cancel = new Button { Content = "Cancel", Width = 80, IsCancel = true }; string? result = null; ok.Click += (_, _) => { result = box.Text; window.DialogResult = true; }; buttons.Children.Add(ok); buttons.Children.Add(cancel); root.Children.Add(buttons); window.Content = root; window.ShowDialog(); return result;
     }
 
     private void ShowError(string title, Exception ex)

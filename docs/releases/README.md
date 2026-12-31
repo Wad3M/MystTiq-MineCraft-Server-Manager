@@ -2,7 +2,8 @@
 
 | Version | Notes |
 |---|---|
-| **0.21.0** (current) | [Create Mohist, Youer and Arclight servers](RELEASE_NOTES_v0.21.0.md) |
+| **0.22.0** (current) | [Dashboard console, MOTD, players and backups](RELEASE_NOTES_v0.22.0.md) |
+| 0.21.0 | [Create Mohist, Youer and Arclight servers](RELEASE_NOTES_v0.21.0.md) |
 | 0.20.1 | [Fixes: crossplay on hybrid servers, TPS colour codes](RELEASE_NOTES_v0.20.1.md) |
 | 0.20.0 | [Live server stats: TPS, MSPT and charts](RELEASE_NOTES_v0.20.0.md) |
 | 0.19.0 | [Crashes and logs explained](RELEASE_NOTES_v0.19.0.md) |
