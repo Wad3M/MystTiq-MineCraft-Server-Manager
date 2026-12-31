@@ -8,6 +8,9 @@ public class StatsTests
     [Theory]
     [InlineData("[12:00:00 INFO]: §6TPS from last 1m, 5m, 15m: §a*20.0, §a19.8, §a19.9", 20.0, null)]
     [InlineData("[12:00:00 INFO]: TPS from last 1m, 5m, 15m: 14.32, 18.0, 19.5", 14.32, null)]
+    // Mohist 1.20.1 (seen on a real server)
+    [InlineData("[17:00:20 INFO]: TPS from last 5s, 1m, 5m: 20.0, 20.0, 20.0", 20.0, null)]
+    [InlineData("[17:00:25 INFO]: Overall: Mean tick time: 3.028 ms. Mean TPS: 20.000", 20.0, 3.028)]
     [InlineData("[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: Overall: Mean tick time: 12.345 ms. Mean TPS: 20.000", 20.0, 12.345)]
     [InlineData("[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: Overall : Mean tick time: 80.000 ms. Mean TPS: 12.500", 12.5, 80.0)]
     [InlineData("[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: Overall: 19.871 TPS (3.817 ms/tick)", 19.871, 3.817)]
@@ -35,7 +38,9 @@ public class StatsTests
 
     [Theory]
     [InlineData("Paper", "1.21.4", "tps")]
-    [InlineData("Mohist", "1.20.1", "tps")]
+    [InlineData("Mohist", "1.20.1", "forge tps")]
+    [InlineData("Youer", "1.21.1", "neoforge tps")]
+    [InlineData("Arclight", "1.20.1", "tps")]
     [InlineData("Forge", "1.20.1", "forge tps")]
     [InlineData("NeoForge", "1.21.1", "neoforge tps")]
     [InlineData("Vanilla", "1.20.4", "tick query")]

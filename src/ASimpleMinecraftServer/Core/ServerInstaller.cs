@@ -38,6 +38,9 @@ public sealed class ServerInstaller
             ["Fabric"] = new FabricInstaller(downloads, versions),
             ["Forge"] = new ForgeInstaller(downloads, versions, "Forge"),
             ["NeoForge"] = new ForgeInstaller(downloads, versions, "NeoForge"),
+            ["Mohist"] = new HybridInstaller(downloads, versions, "Mohist"),
+            ["Youer"] = new HybridInstaller(downloads, versions, "Youer"),
+            ["Arclight"] = new HybridInstaller(downloads, versions, "Arclight"),
             ["Custom JAR"] = new CustomJarInstaller()
         };
     }

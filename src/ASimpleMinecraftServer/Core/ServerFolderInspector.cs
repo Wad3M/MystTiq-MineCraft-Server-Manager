@@ -87,6 +87,10 @@ public static partial class ServerFolderInspector
         if (name.Contains("paper")) return "Paper";
         if (name.Contains("fabric")) return "Fabric";
         if (File.Exists(Path.Combine(folder, ".fabric", "server", "fabric-server-launch.properties")) || Directory.Exists(Path.Combine(folder, ".fabric"))) return "Fabric";
+        // Hybrids started from a renamed JAR (server.jar) are known by their config files.
+        if (Directory.Exists(Path.Combine(folder, "mohist-config"))) return "Mohist";
+        if (Directory.Exists(Path.Combine(folder, "youer-config"))) return "Youer";
+        if (File.Exists(Path.Combine(folder, "arclight.conf"))) return "Arclight";
         if (File.Exists(Path.Combine(folder, "purpur.yml"))) return "Purpur";
         if (Directory.Exists(Path.Combine(folder, "config")) && File.Exists(Path.Combine(folder, "config", "paper-global.yml"))) return "Paper";
         if (Directory.Exists(Path.Combine(folder, "plugins"))) return "Paper/Spigot";

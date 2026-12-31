@@ -17,9 +17,10 @@ public static partial class TpsParser
     public static string? CommandFor(string serverType, string minecraftVersion)
     {
         var type = serverType.ToLowerInvariant();
+        // Forge-based hybrids answer Forge's command too, which also gives MSPT.
+        if (type is "forge" or "mohist" or "ketting" or "magma") return "forge tps";
+        if (type is "neoforge" or "youer") return "neoforge tps";
         if (type is "paper" or "purpur" or "folia" or "paper/spigot" || Models.AddonKinds.IsHybrid(serverType)) return "tps";
-        if (type == "forge") return "forge tps";
-        if (type == "neoforge") return "neoforge tps";
         if (type is "vanilla" or "fabric") return SupportsTickQuery(minecraftVersion) ? "tick query" : null;
         return null;
     }
@@ -67,7 +68,7 @@ public static partial class TpsParser
         double.TryParse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : null;
 
     [GeneratedRegex(@"§[0-9a-fk-orx]|\x1b\[[0-9;]*m", RegexOptions.IgnoreCase)] private static partial Regex ColourCode();
-    [GeneratedRegex(@"TPS from last 1m, 5m, 15m:\s*(\d+(?:[.,]\d+)?)")] private static partial Regex PaperTps();
+    [GeneratedRegex(@"TPS from last [^:]+:\s*(\d+(?:[.,]\d+)?)")] private static partial Regex PaperTps();
     [GeneratedRegex(@"Overall\s*:\s*Mean tick time:\s*(\d+(?:[.,]\d+)?)\s*ms\.?\s*Mean TPS:\s*(\d+(?:[.,]\d+)?)")] private static partial Regex ForgeOverall();
     [GeneratedRegex(@"Overall\s*:\s*(\d+(?:[.,]\d+)?)\s*TPS\s*\((\d+(?:[.,]\d+)?)\s*ms/tick\)")] private static partial Regex NeoForgeOverall();
     [GeneratedRegex(@"Average time per tick:\s*(\d+(?:[.,]\d+)?)\s*ms")] private static partial Regex TickQuery();

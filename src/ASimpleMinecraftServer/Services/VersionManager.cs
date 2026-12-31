@@ -10,7 +10,10 @@ public sealed record ServerDownload(string Url, string? HashAlgorithm, string? H
 public sealed class VersionManager(DownloadService downloads)
 {
     public static readonly IReadOnlyList<string> SupportedServerTypes =
-        ["Vanilla", "Paper", "Purpur", "Folia", "Fabric", "Forge", "NeoForge", "Custom JAR"];
+        ["Vanilla", "Paper", "Purpur", "Folia", "Fabric", "Forge", "NeoForge", "Mohist", "Youer", "Arclight", "Custom JAR"];
+
+    private const string MohistApi = "https://api.mohistmc.com/project";
+    private const string ArclightFiles = "https://files.hypoglycemia.icu/v1/files/arclight";
 
     private const string ForgeMaven = "https://maven.minecraftforge.net/net/minecraftforge/forge";
     private const string NeoForgeMaven = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
@@ -25,6 +28,9 @@ public sealed class VersionManager(DownloadService downloads)
             "Fabric" => await GetFabricVersionsAsync(cancellationToken),
             "Forge" => (await GetMavenVersionsAsync(ForgeMaven, cancellationToken)).Select(ForgeMinecraftVersion).OfType<string>(),
             "NeoForge" => (await GetMavenVersionsAsync(NeoForgeMaven, cancellationToken)).Select(NeoForgeMinecraftVersion).OfType<string>(),
+            "Mohist" => await GetMohistVersionsAsync("mohist", cancellationToken),
+            "Youer" => await GetMohistVersionsAsync("youer", cancellationToken),
+            "Arclight" => await GetArclightVersionsAsync(cancellationToken),
             "Custom JAR" => [],
             _ => await GetVanillaVersionsAsync(cancellationToken)
         };
@@ -48,8 +54,110 @@ public sealed class VersionManager(DownloadService downloads)
             "Fabric" => new ServerDownload(await ResolveFabricAsync(version, loaderVersion, cancellationToken), null, null),
             "Forge" => await ResolveForgeAsync(version, loaderVersion, cancellationToken),
             "NeoForge" => await ResolveNeoForgeAsync(version, loaderVersion, cancellationToken),
+            "Mohist" => await ResolveMohistAsync("mohist", version, cancellationToken),
+            "Youer" => await ResolveMohistAsync("youer", version, cancellationToken),
+            "Arclight" => await ResolveArclightAsync(version, cancellationToken),
             _ => throw new InvalidOperationException($"No automatic download provider exists for {serverType}.")
         };
+    }
+
+    // ---- Hybrids: Mohist and Youer (MohistMC API), Arclight (its file server) ----
+
+    private async Task<IReadOnlyList<string>> GetMohistVersionsAsync(string project, CancellationToken token)
+    {
+        using var doc = JsonDocument.Parse(await downloads.GetStringAsync($"{MohistApi}/{project}/versions", token));
+        return ParseMohistVersions(doc.RootElement);
+    }
+
+    /// <summary>[{"name":"1.20.1"},…] → the names.</summary>
+    public static IReadOnlyList<string> ParseMohistVersions(JsonElement root) =>
+        root.ValueKind != JsonValueKind.Array ? [] :
+        root.EnumerateArray().Select(v => v.TryGetProperty("name", out var n) ? n.GetString() : null).OfType<string>().Where(v => v.Length > 0).ToList();
+
+    private async Task<ServerDownload> ResolveMohistAsync(string project, string version, CancellationToken token)
+    {
+        using var doc = JsonDocument.Parse(await downloads.GetStringAsync($"{MohistApi}/{project}/{Uri.EscapeDataString(version)}/builds/latest", token));
+        return ParseMohistBuild(project, version, doc.RootElement);
+    }
+
+    /// <summary>The latest build ({"id":1060,"file_sha256":"…"}) → its download, checked with SHA-256.</summary>
+    public static ServerDownload ParseMohistBuild(string project, string version, JsonElement build)
+    {
+        if (!build.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number)
+            throw new InvalidOperationException($"MohistMC has no {project} build for Minecraft {version}.");
+        var sha = build.TryGetProperty("file_sha256", out var hash) ? hash.GetString() : null;
+        if (sha is null || !Regex.IsMatch(sha, "^[0-9a-fA-F]{64}$"))
+            throw new InvalidOperationException($"MohistMC didn't publish a checksum for this {project} build, so it wasn't downloaded.");
+        return new ServerDownload($"{MohistApi}/{project}/{Uri.EscapeDataString(version)}/builds/{id.GetInt64()}/download", "SHA256", sha);
+    }
+
+    /// <summary>Minecraft versions Arclight has a Forge or NeoForge build for (its Fabric builds are left out).</summary>
+    private async Task<IReadOnlyList<string>> GetArclightVersionsAsync(CancellationToken token)
+    {
+        using var doc = JsonDocument.Parse(await downloads.GetStringAsync($"{ArclightFiles}/minecraft", token));
+        var candidates = ArclightEntries(doc.RootElement).Select(e => e.Name).ToList();
+        var checks = candidates.Select(async version =>
+        {
+            try { return (await ArclightLoadersAsync(version, token)).Count > 0 ? version : null; }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or JsonException) { return null; }
+        });
+        return (await Task.WhenAll(checks)).OfType<string>().ToList();
+    }
+
+    private async Task<IReadOnlyList<string>> ArclightLoadersAsync(string version, CancellationToken token)
+    {
+        using var doc = JsonDocument.Parse(await downloads.GetStringAsync($"{ArclightFiles}/minecraft/{Uri.EscapeDataString(version)}/loaders", token));
+        return ArclightEntries(doc.RootElement).Select(e => e.Name).Where(n => n is "forge" or "neoforge").ToList();
+    }
+
+    private async Task<ServerDownload> ResolveArclightAsync(string version, CancellationToken token)
+    {
+        var loaders = await ArclightLoadersAsync(version, token);
+        // NeoForge is where 1.20.2+ modding went; 1.20.1 and older are Forge.
+        var loader = loaders.Contains("neoforge") && !loaders.Contains("forge") ? "neoforge"
+            : loaders.Contains("neoforge") && ServerVersionAtLeast(version, 1, 20, 2) ? "neoforge"
+            : loaders.Contains("forge") ? "forge"
+            : throw new InvalidOperationException($"Arclight has no Forge or NeoForge build for Minecraft {version}.");
+        foreach (var channel in new[] { "versions-stable", "versions-snapshot" })
+        {
+            var folder = $"{ArclightFiles}/minecraft/{Uri.EscapeDataString(version)}/loaders/{loader}/{channel}";
+            JsonDocument doc;
+            try { doc = JsonDocument.Parse(await downloads.GetStringAsync(folder, token)); }
+            catch (System.Net.Http.HttpRequestException) { continue; }
+            using (doc)
+                if (PickArclightBuild(doc.RootElement) is { } build)
+                    return new ServerDownload($"{folder}/{Uri.EscapeDataString(build.Name)}", build.Sha1 is null ? null : "SHA1", build.Sha1);
+        }
+        throw new InvalidOperationException($"Arclight has no {loader} build for Minecraft {version} yet.");
+    }
+
+    public sealed record ArclightEntry(string Name, string Type, DateTimeOffset Modified, string? Sha1);
+
+    public static IEnumerable<ArclightEntry> ArclightEntries(JsonElement root)
+    {
+        if (!root.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array) yield break;
+        foreach (var file in files.EnumerateArray())
+        {
+            var name = file.TryGetProperty("name", out var n) ? n.GetString() : null;
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            var type = file.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
+            var modified = file.TryGetProperty("last-modified", out var m) && DateTimeOffset.TryParse(m.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when) ? when : DateTimeOffset.MinValue;
+            // Objects are stored by their SHA-1: ".../v1/objects/<sha1>".
+            var permlink = file.TryGetProperty("permlink", out var p) ? p.GetString() : null;
+            var sha1 = permlink is not null && Regex.Match(permlink, "/objects/([0-9a-fA-F]{40})$") is { Success: true } s ? s.Groups[1].Value : null;
+            yield return new ArclightEntry(name, type, modified, sha1);
+        }
+    }
+
+    /// <summary>The newest downloadable build in an Arclight versions folder, or null.</summary>
+    public static ArclightEntry? PickArclightBuild(JsonElement root) =>
+        ArclightEntries(root).Where(e => e.Type == "object").OrderByDescending(e => e.Modified).FirstOrDefault();
+
+    private static bool ServerVersionAtLeast(string version, int major, int minor, int patch)
+    {
+        var parts = Regex.Matches(version, @"\d+").Select(m => int.Parse(m.Value)).ToArray();
+        int Part(int i) => i < parts.Length ? parts[i] : 0;
+        return (Part(0), Part(1), Part(2)).CompareTo((major, minor, patch)) >= 0;
     }
 
     /// <summary>The Minecraft version of a Forge Maven version ("1.20.1-47.3.0" → "1.20.1"), or null for odd old entries.</summary>
@@ -232,9 +340,11 @@ public sealed class VersionManager(DownloadService downloads)
         return $"https://meta.fabricmc.net/v2/versions/loader/{Uri.EscapeDataString(version)}/{Uri.EscapeDataString(loaderVersion)}/{Uri.EscapeDataString(installerVersion)}/server/jar";
     }
 
-    private static long VersionKey(string version)
+    /// <summary>Sort key for versions; always four parts, so 26.3 sorts above 1.21.1.</summary>
+    public static long VersionKey(string version)
     {
-        var numbers = Regex.Matches(version, @"\d+").Select(match => long.Parse(match.Value)).Take(4);
+        var numbers = Regex.Matches(version, @"\d+").Select(match => Math.Min(999, long.Parse(match.Value))).Take(4).ToList();
+        while (numbers.Count < 4) numbers.Add(0);
         return numbers.Aggregate(0L, (current, number) => current * 1000 + number);
     }
 }

@@ -847,6 +847,9 @@ public partial class PrototypeWindow : Window
                 "Fabric" => "Fabric Metadata API executable server launcher • installed as server.jar",
                 "Forge" => "Official Forge installer (maven.minecraftforge.net, SHA-1 checked) • runs once with Java, takes a few minutes",
                 "NeoForge" => "Official NeoForge installer (maven.neoforged.net, SHA-1 checked) • runs once with Java, takes a few minutes",
+                "Mohist" => "Hybrid: Forge mods + Bukkit plugins • MohistMC downloads (SHA-256 checked) • first start downloads its libraries",
+                "Youer" => "Hybrid: NeoForge mods + Bukkit plugins • MohistMC downloads (SHA-256 checked) • first start downloads its libraries",
+                "Arclight" => "Hybrid: Forge/NeoForge mods + Bukkit plugins • Arclight downloads (SHA-1 checked) • first start downloads its libraries",
                 "Custom JAR" => "Local JAR selected below • copied into the server folder as server.jar",
                 _ => "Automatic server download"
             };
@@ -1796,7 +1799,7 @@ public partial class PrototypeWindow : Window
         var card = Card(); card.Padding = new Thickness(16); var stack = new StackPanel(); stack.Children.Add(TitleRow("settings_nav", "Server Profile"));
         var name = new TextBox { Text = profile.Name, Margin = new Thickness(0, 3, 0, 8) }; var memory = new TextBox { Text = profile.MemoryGb.ToString(), Margin = new Thickness(0, 3, 0, 8) }; var java = new TextBox { Text = profile.JavaPath, Margin = new Thickness(0, 3, 0, 8) }; var jar = new TextBox { Text = profile.Jar, Margin = new Thickness(0, 3, 0, 8) };
         // Type and version drive add-on compatibility and the Java check; imported servers only have a guess.
-        var serverType = new ComboBox { IsEditable = true, ItemsSource = VersionManager.SupportedServerTypes.Concat(AddonKinds.HybridTypes).ToList(), Text = profile.Type, Margin = new Thickness(0, 3, 0, 8) };
+        var serverType = new ComboBox { IsEditable = true, ItemsSource = VersionManager.SupportedServerTypes.Union(AddonKinds.HybridTypes).ToList(), Text = profile.Type, Margin = new Thickness(0, 3, 0, 8) };
         var mcVersion = new TextBox { Text = profile.Version.Equals("Detected", StringComparison.OrdinalIgnoreCase) ? string.Empty : profile.Version, Margin = new Thickness(0, 3, 0, 8), ToolTip = "The Minecraft version this server runs, e.g. 1.21.4" };
         stack.Children.Add(new TextBlock { Text = "Name" }); stack.Children.Add(name);
         stack.Children.Add(new TextBlock { Text = "Server type" }); stack.Children.Add(serverType);
@@ -1941,7 +1944,7 @@ public partial class PrototypeWindow : Window
         stack.Children.Add(TitleRow("update", "Update Server Software"));
         if (!VersionManager.SupportedServerTypes.Contains(profile.Type) || profile.Type == "Custom JAR")
         {
-            stack.Children.Add(Muted($"MystTiq can update Vanilla, Paper, Purpur, Folia, Fabric, Forge and NeoForge servers. This one is set to {profile.Type}; if that's wrong, fix the server type above."));
+            stack.Children.Add(Muted($"MystTiq can update Vanilla, Paper, Purpur, Folia, Fabric, Forge, NeoForge, Mohist, Youer and Arclight servers. This one is set to {profile.Type}; if that's wrong, fix the server type above."));
             return card;
         }
         stack.Children.Add(Muted($"Currently {profile.Type} {profile.Version}. Pick the same version to get its newest build, or a newer Minecraft version. A full backup is made first, and going back to an older version isn't offered because worlds can't be downgraded."));
